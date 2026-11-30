@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tenshou170.dmmgp-native</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/Tenshou170/DMMGamePlayer-Native</url>
+  <name>DMM Game Player (Native)</name>
+  <summary>Community-built Linux client for DMM GAMES and FANZA GAMES</summary>
+  <description>
+    <p>
+      An unofficial community-built Linux desktop client using Tauri, Rust, SvelteKit, and system
+      WebKitGTK. Browse DMM GAMES and FANZA GAMES stores and libraries, play browser games in
+      dedicated windows, and manage supported Windows games with Proton.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>Store browsing, catalogue search, subscription titles and product details</li>
+      <li>Browser-game windows with shared sign-in and local playtime tracking</li>
+      <li>Game library, downloads, updates, verification and desktop shortcuts</li>
+      <li>Missions, coupons, notifications, device management and activation codes</li>
+      <li>Proton game launching (Steam Proton / GE-Proton / umu-run) and per-game prefixes</li>
+    </ul>
+    <p>
+      Proton must be installed separately to launch Windows games. In-app purchases,
+      DMM Point payments, basket checkout and Windows external-module installers are unavailable.
+    </p>
+  </description>
+  <developer id="io.github.tenshou170">
+    <name>Tenshou170</name>
+  </developer>
+  <launchable type="desktop-id">DMM Game Player (Native).desktop</launchable>
+  <launchable type="desktop-id">io.github.tenshou170.dmmgp-native.desktop</launchable>
+  <provides>
+    <binary>dmmgp-native</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-17"/>
+  </releases>
+</component>

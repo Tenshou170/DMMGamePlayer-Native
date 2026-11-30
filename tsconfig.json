@@ -1,0 +1,34 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "strict": true,
+    "moduleResolution": "bundler",
+    "paths": {
+      "$app/types": ["./.svelte-kit/types/index.d.ts"],
+      "#lib/i18n.svelte": ["./src/lib/i18n.svelte"],
+      "#lib/modal-stack.svelte": ["./src/lib/modal-stack.svelte"]
+    }
+  },
+  "include": [
+    "src",
+    "tests",
+    "vite.config.js",
+    "playwright.config.js",
+    ".svelte-kit/**/*.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "build",
+    "dist",
+    "src-tauri",
+    "test-results",
+    "playwright-report"
+  ]
+}

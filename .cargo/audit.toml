@@ -1,0 +1,17 @@
+[advisories]
+ignore = [
+    # Crate: chrono
+    # Warning: unmaintained; no patched version is available.
+    # Reason: The application now uses `time` directly. `chrono` remains in Cargo.lock only as an
+    # optional `serde_with` dependency and is not in the active dependency graph. Revisit if enabled.
+    "RUSTSEC-2026-0543",
+
+    # Crates: zbus_names, zvariant, zvariant_derive
+    # Warning: unmaintained as standalone crates; their functionality was consolidated into zbus 6.
+    # Reason: These are transitively active through the stable Tauri 2 opener and single-instance
+    # plugins, which require zbus 5.x. This is a maintenance-only notice with no known vulnerability;
+    # revisit when compatible stable Tauri plugins support zbus 6.
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0372",
+]

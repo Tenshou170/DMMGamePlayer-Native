@@ -1,0 +1,6 @@
+[alias]
+tauri-dev = "tauri dev"
+tauri-build = "tauri build --no-bundle"
+tauri-bundle = "tauri build"
+check-all = "check --manifest-path src-tauri/Cargo.toml"
+clippy-all = "clippy --manifest-path src-tauri/Cargo.toml -- -D warnings"

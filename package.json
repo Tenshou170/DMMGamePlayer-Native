@@ -1,0 +1,47 @@
+{
+  "name": "dmmgp-native",
+  "displayName": "DMM Game Player (Native)",
+  "version": "0.1.0",
+  "description": "Community-built Linux client for DMM GAMES and FANZA GAMES",
+  "homepage": "https://github.com/Tenshou170/DMMGamePlayer-Native",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build && node scripts/externalize-inline-scripts.mjs",
+    "preview": "vite preview",
+    "prepare": "svelte-kit sync || echo ''",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && npm run check:tauri-api",
+    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "check:tauri-api": "node scripts/check-tauri-api.mjs",
+    "check:locales": "node scripts/check-locales.mjs",
+    "check:metadata": "node scripts/check-project-metadata.mjs",
+    "test:fanza-links": "node scripts/test-fanza-links.mjs",
+    "test:locale-smoke": "playwright test",
+    "test:proton-wayland-app-id": "bash scripts/test-proton-wayland-app-id.sh \"$DW_PROTON_ROOT\" --assert-per-executable",
+    "tauri": "tauri"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-opener": "^2",
+    "dompurify": "^3.5.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.4.1",
+    "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "^26.6.11",
+    "svelte": "^5.59.2",
+    "svelte-check": "^4.6.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16"
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DMM Game Player (Native)",
+  "mainBinaryName": "dmmgp-native",
+  "version": "../package.json",
+  "identifier": "io.github.tenshou170.dmmgp-native",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../build"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "DMM Game Player (Native)",
+        "width": 1280,
+        "height": 720,
+        "minWidth": 1024,
+        "minHeight": 576,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://*.dmm.com https://*.dmm.co.jp data: blob:; media-src 'self' https://*.dmm.com https://*.dmm.co.jp; font-src 'self' data:; connect-src ipc: http://ipc.localhost ws://localhost:* ws://127.0.0.1:*; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm"],
+    "category": "Game",
+    "publisher": "Tenshou170",
+    "copyright": "Copyright (c) 2026 Tenshou170",
+    "shortDescription": "Community-built Linux client for DMM GAMES and FANZA GAMES",
+    "longDescription": "An unofficial community-built Linux desktop client using Tauri, Rust, SvelteKit, and system WebKitGTK. Browse the DMM GAMES and FANZA GAMES stores and libraries, play browser games in dedicated windows, and manage supported Windows games with Proton.\n\nFeatures include downloads, updates, missions, coupons, notifications, activation codes, desktop shortcuts, and system-tray integration. In-app purchases, DMM Point payments, basket checkout, and Windows external-module installers are unavailable. Proton (Steam Proton, GE-Proton, or umu-run) must be installed separately to launch Windows games.",
+    "license": "MIT",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["libssl3 | libssl3t64", "xdg-utils"],
+        "recommends": [
+          "xdg-desktop-portal",
+          "libayatana-appindicator3-1 | libappindicator3-1",
+          "fonts-noto-cjk",
+          "steam-installer | steam",
+          "umu-launcher",
+          "winetricks",
+          "gamemode",
+          "curl"
+        ],
+        "desktopTemplate": "../packaging/dmmgp-native.desktop.template",
+        "postInstallScript": "../packaging/deb/postinst",
+        "postRemoveScript": "../packaging/deb/postrm",
+        "files": {
+          "/usr/share/metainfo/io.github.tenshou170.dmmgp-native.metainfo.xml": "../packaging/io.github.tenshou170.dmmgp-native.metainfo.xml",
+          "/usr/share/doc/dmmgp-native/LICENSE": "../LICENSE",
+          "/usr/share/doc/dmmgp-native/THIRD-PARTY-NOTICES.md": "../THIRD-PARTY-NOTICES.md"
+        }
+      },
+      "rpm": {
+        "depends": [
+          "(webkit2gtk4.1 or libwebkit2gtk-4_1-0)",
+          "(gtk3 or libgtk-3-0)",
+          "(libsoup3 or libsoup-3_0-0)",
+          "libssl.so.3()(64bit)",
+          "libcrypto.so.3()(64bit)",
+          "xdg-utils"
+        ],
+        "recommends": [
+          "xdg-desktop-portal",
+          "(libayatana-appindicator-gtk3 or libappindicator-gtk3)",
+          "(google-noto-sans-cjk-fonts or noto-sans-cjk-fonts or fonts-noto-cjk)",
+          "steam",
+          "umu-launcher",
+          "winetricks",
+          "gamemode",
+          "curl"
+        ],
+        "desktopTemplate": "../packaging/dmmgp-native.desktop.template",
+        "postInstallScript": "../packaging/deb/postinst",
+        "postRemoveScript": "../packaging/deb/postrm",
+        "files": {
+          "/usr/share/metainfo/io.github.tenshou170.dmmgp-native.metainfo.xml": "../packaging/io.github.tenshou170.dmmgp-native.metainfo.xml",
+          "/usr/share/doc/dmmgp-native/LICENSE": "../LICENSE",
+          "/usr/share/doc/dmmgp-native/THIRD-PARTY-NOTICES.md": "../THIRD-PARTY-NOTICES.md"
+        }
+      }
+    }
+  }
+}

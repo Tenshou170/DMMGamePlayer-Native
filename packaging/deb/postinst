@@ -1,0 +1,14 @@
+#!/bin/sh
+# Refresh the MIME cache so `dmmgameplayer://` URIs resolve to this desktop entry.
+# Used as deb postinst and as the equivalent RPM %post script.
+set -e
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+
+exit 0

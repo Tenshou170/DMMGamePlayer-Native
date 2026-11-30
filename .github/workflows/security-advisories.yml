@@ -1,0 +1,104 @@
+name: Security advisory watcher
+
+on:
+  schedule:
+    - cron: "0 4 * * 0" # Sundays at 10:00 GMT+6
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  npm-audit:
+    name: npm dependency advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Run npm audit
+        id: npm_audit
+        continue-on-error: true
+        run: npm audit --audit-level=low > npm-audit-output.txt 2>&1
+
+      - name: Publish npm audit summary
+        if: always()
+        env:
+          AUDIT_OUTCOME: ${{ steps.npm_audit.outcome }}
+        run: |
+          {
+            echo "## npm dependency audit"
+            if [ "$AUDIT_OUTCOME" = "success" ]; then
+              echo "✅ **PASS** — no advisories found at or above the configured low threshold."
+            elif [ "$AUDIT_OUTCOME" = "failure" ]; then
+              echo "❌ **FAIL** — advisories were found or the audit could not complete."
+              if [ -s npm-audit-output.txt ]; then
+                echo
+                echo '```text'
+                sed 's/```/` ` `/g' npm-audit-output.txt
+                echo '```'
+              else
+                echo
+                echo "_No audit output was produced; review the preceding job steps._"
+              fi
+            else
+              echo "❌ **NOT RUN** — an earlier setup step failed; review the job logs."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$AUDIT_OUTCOME" != "success" ]; then
+            exit 1
+          fi
+
+  cargo-audit:
+    name: Rust dependency advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install cargo-audit
+        id: install_cargo_audit
+        run: cargo install cargo-audit --locked
+
+      - name: Run cargo audit
+        id: cargo_audit
+        continue-on-error: true
+        run: cargo audit --file src-tauri/Cargo.lock --deny warnings > cargo-audit-output.txt 2>&1
+
+      - name: Publish cargo audit summary
+        if: always()
+        env:
+          AUDIT_OUTCOME: ${{ steps.cargo_audit.outcome }}
+          INSTALL_OUTCOME: ${{ steps.install_cargo_audit.outcome }}
+        run: |
+          {
+            echo "## Rust dependency audit"
+            if [ "$AUDIT_OUTCOME" = "success" ]; then
+              echo "✅ **PASS** — no unexcluded RustSec advisories or warnings found."
+            elif [ "$INSTALL_OUTCOME" != "success" ]; then
+              echo "❌ **NOT RUN** — cargo-audit installation or an earlier setup step failed; review the job logs."
+            else
+              echo "❌ **FAIL** — advisories were found or the audit could not complete."
+              if [ -s cargo-audit-output.txt ]; then
+                echo
+                echo '```text'
+                sed 's/```/` ` `/g' cargo-audit-output.txt
+                echo '```'
+              else
+                echo
+                echo "_No audit output was produced; review the preceding job steps._"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$AUDIT_OUTCOME" != "success" ]; then
+            exit 1
+          fi

@@ -1,0 +1,1372 @@
+#[cfg(target_os = "linux")]
+use crate::dmm_api::{DmmClient, UserSession};
+use crate::logging;
+use crate::paths::AppPaths;
+#[cfg(target_os = "linux")]
+use crate::runner::{RunnerManager, RunnerSettings, proton_data_path};
+#[cfg(target_os = "linux")]
+use crate::storage;
+#[cfg(target_os = "linux")]
+use crate::{GameCustomConfig, uri_scheme::UriSchemeHandler};
+#[cfg(target_os = "linux")]
+use md5::{Digest, Md5};
+use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::sync::{Arc, atomic::AtomicBool};
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaunchRequest {
+    product_id: String,
+    game_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CliAction {
+    Help,
+    Version,
+    Status {
+        json: bool,
+    },
+    Auth {
+        code: Option<String>,
+        url: Option<String>,
+    },
+    ListGames {
+        json: bool,
+    },
+    ListBrowserGames {
+        json: bool,
+    },
+    Launch {
+        request: LaunchRequest,
+        from_protocol: bool,
+    },
+    Install {
+        product_id: String,
+        game_type: Option<String>,
+        install_dir: Option<String>,
+    },
+    Uninstall {
+        product_id: String,
+        game_type: Option<String>,
+    },
+    HandleProtocol {
+        uri: String,
+    },
+    IpcControl {
+        command: String,
+        args: serde_json::Value,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IpcRequest {
+    command: String,
+    #[serde(default)]
+    args: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IpcResponse {
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+pub fn ipc_socket_path() -> PathBuf {
+    dirs::runtime_dir()
+        .unwrap_or_else(|| AppPaths::from_xdg().state)
+        .join("dmmgp-native.sock")
+}
+
+#[cfg(target_os = "linux")]
+pub fn start_ipc_server(app: tauri::AppHandle) {
+    let sock_path = ipc_socket_path();
+    if let Some(parent) = sock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if sock_path.exists() {
+        if std::os::unix::net::UnixStream::connect(&sock_path).is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_file(&sock_path);
+    }
+
+    let std_listener = match std::os::unix::net::UnixListener::bind(&sock_path) {
+        Ok(listener) => listener,
+        Err(err) => {
+            log::warn!("Failed to bind IPC socket {}: {}", sock_path.display(), err);
+            return;
+        }
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    tauri::async_runtime::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        if let Err(err) = std_listener.set_nonblocking(true) {
+            log::warn!("Failed to configure non-blocking IPC socket: {}", err);
+            return;
+        }
+        let listener = match tokio::net::UnixListener::from_std(std_listener) {
+            Ok(listener) => listener,
+            Err(err) => {
+                log::warn!("Failed to attach IPC socket to Tokio runtime: {}", err);
+                return;
+            }
+        };
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let (reader, mut writer) = stream.into_split();
+                let mut line = String::new();
+                let mut buf = BufReader::new(reader);
+                if buf.read_line(&mut line).await.is_err() || line.trim().is_empty() {
+                    return;
+                }
+                let resp = match serde_json::from_str::<IpcRequest>(&line) {
+                    Ok(req) => handle_ipc_request(&app, req).await,
+                    Err(err) => IpcResponse {
+                        ok: false,
+                        message: None,
+                        data: None,
+                        error: Some(format!("Invalid IPC request: {err}")),
+                    },
+                };
+                if let Ok(mut payload) = serde_json::to_string(&resp) {
+                    payload.push('\n');
+                    let _ = writer.write_all(payload.as_bytes()).await;
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+async fn handle_ipc_request(app: &tauri::AppHandle, req: IpcRequest) -> IpcResponse {
+    use tauri::{Emitter, Manager};
+    match req.command.as_str() {
+        "ping" | "status" => {
+            let state = app.state::<crate::AppState>();
+            let client = state.client.read().await;
+            let settings = state.settings.lock().await;
+            let logged_in = client
+                .session
+                .access_token
+                .as_deref()
+                .is_some_and(|t| !t.is_empty());
+            let data = serde_json::json!({
+                "running": true,
+                "pid": std::process::id(),
+                "version": env!("CARGO_PKG_VERSION"),
+                "logged_in": logged_in,
+                "nickname": client.session.nickname,
+                "user_id": client.session.user_id,
+                "selected_runner_path": settings.selected_runner_path,
+                "use_umu": settings.use_umu,
+            });
+            IpcResponse {
+                ok: true,
+                message: Some("running".to_string()),
+                data: Some(data),
+                error: None,
+            }
+        }
+        "show" => {
+            crate::show_main_window(app);
+            IpcResponse {
+                ok: true,
+                message: Some("Window shown".to_string()),
+                data: None,
+                error: None,
+            }
+        }
+        "hide" => {
+            crate::hide_main_window(app);
+            IpcResponse {
+                ok: true,
+                message: Some("Window hidden".to_string()),
+                data: None,
+                error: None,
+            }
+        }
+        "quit" => {
+            app.exit(0);
+            IpcResponse {
+                ok: true,
+                message: Some("Exiting".to_string()),
+                data: None,
+                error: None,
+            }
+        }
+        "navigate" => {
+            let target = req.args["target"].as_str().unwrap_or("");
+            if !matches!(target, "mygames" | "store" | "settings") {
+                return IpcResponse {
+                    ok: false,
+                    message: None,
+                    data: None,
+                    error: Some("Target must be one of: mygames, store, settings".to_string()),
+                };
+            }
+            crate::show_main_window(app);
+            let _ = app.emit("tray-action", target);
+            IpcResponse {
+                ok: true,
+                message: Some(format!("Navigated to {target}")),
+                data: None,
+                error: None,
+            }
+        }
+        "uri" => {
+            let Some(uri) = req.args["uri"].as_str() else {
+                return IpcResponse {
+                    ok: false,
+                    message: None,
+                    data: None,
+                    error: Some("Missing uri argument".to_string()),
+                };
+            };
+            let Some(parsed) = UriSchemeHandler::parse(uri) else {
+                return IpcResponse {
+                    ok: false,
+                    message: None,
+                    data: None,
+                    error: Some("Invalid dmmgameplayer:// URI".to_string()),
+                };
+            };
+            let show_window = parsed.action != "login";
+            let _ = app.emit("uri-scheme-opened", parsed);
+            if show_window {
+                crate::show_main_window(app);
+            }
+            IpcResponse {
+                ok: true,
+                message: Some("Dispatched URI to running instance".to_string()),
+                data: None,
+                error: None,
+            }
+        }
+        other => IpcResponse {
+            ok: false,
+            message: None,
+            data: None,
+            error: Some(format!("Unknown IPC command: {other}")),
+        },
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn try_ipc_call(command: &str, args: serde_json::Value) -> Option<Result<IpcResponse, String>> {
+    let sock_path = ipc_socket_path();
+    let mut stream = std::os::unix::net::UnixStream::connect(&sock_path).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+
+    let req = IpcRequest {
+        command: command.to_string(),
+        args,
+    };
+    let mut payload = match serde_json::to_string(&req) {
+        Ok(s) => s,
+        Err(err) => return Some(Err(err.to_string())),
+    };
+    payload.push('\n');
+    if let Err(err) = stream.write_all(payload.as_bytes()) {
+        return Some(Err(format!("Failed to write IPC request: {err}")));
+    }
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if let Err(err) = reader.read_line(&mut line) {
+        return Some(Err(format!("Failed to read IPC response: {err}")));
+    }
+    match serde_json::from_str::<IpcResponse>(&line) {
+        Ok(resp) => Some(Ok(resp)),
+        Err(err) => Some(Err(format!("Invalid IPC response: {err}"))),
+    }
+}
+
+pub fn run_if_requested(args: &[String]) -> Option<i32> {
+    let action = match parse_cli_action(args) {
+        Some(Ok(action)) => action,
+        Some(Err(error)) => {
+            report_error(&error);
+            return Some(2);
+        }
+        None => return None,
+    };
+
+    match action {
+        CliAction::Help => {
+            print_help();
+            return Some(0);
+        }
+        CliAction::Version => {
+            println!("dmmgp-native {}", env!("CARGO_PKG_VERSION"));
+            return Some(0);
+        }
+        _ => {}
+    }
+
+    #[cfg(target_os = "linux")]
+    let result = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+        .and_then(|runtime| runtime.block_on(execute_cli_action(action)));
+
+    #[cfg(not(target_os = "linux"))]
+    let result: Result<(), String> = {
+        let _ = action;
+        Err("The CLI/IPC controller is currently Linux-only".into())
+    };
+
+    match result {
+        Ok(()) => Some(0),
+        Err(error) => {
+            report_error(&error);
+            Some(1)
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "\
+DMM Game Player (Native) {} — CLI & IPC Controller
+
+USAGE:
+  dmmgp-native                          Launch the GUI
+  dmmgp-native <COMMAND> [OPTIONS]
+
+GAME & LIBRARY COMMANDS:
+  status [--json]                       Show GUI/IPC, account, and Proton runner status
+  auth [--code <CODE> | --url <URI>]    Authenticate with DMM (prints login URL or exchanges code)
+  list-games [--json]                   List owned DMM/FANZA PC games
+  list-browser-games [--json]           List owned DMM/FANZA browser games
+  install <PRODUCT_ID> [--dir <PATH>] [--type <GCL|ACL>]
+                                        Download and install a game headlessly
+  launch <PRODUCT_ID>                   Launch an installed game via Proton/UMU
+  uninstall <PRODUCT_ID> [--type <GCL|ACL>]
+                                        Uninstall a game and remove its shortcut
+  handle-protocol <dmmgameplayer://...> Handle a dmmgameplayer:// URI
+
+IPC CONTROLLER COMMANDS (targets running GUI):
+  show                                  Show/focus the running GUI window
+  hide                                  Hide the running GUI window to tray
+  navigate <mygames|store|settings>     Switch tab in the running GUI
+  quit                                  Quit the running GUI instance
+
+INFO:
+  -h, --help                            Print help
+  -V, --version                         Print version",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
+    let first = args.first()?.as_str();
+
+    // Ignore GUI-only autostart flag `--hidden` or non-play URI args passed to GUI startup.
+    if first == "--hidden" {
+        return None;
+    }
+
+    #[cfg(target_os = "linux")]
+    if args.iter().all(|a| !a.starts_with('-'))
+        && let Some(request) = args.iter().find_map(|arg| {
+            let parsed = UriSchemeHandler::parse(arg)?;
+            if parsed.action != "play" {
+                return None;
+            }
+            Some(match (parsed.product_id, parsed.game_type) {
+                (Some(product_id), Some(game_type)) => {
+                    validate_launch_request(product_id, Some(game_type))
+                }
+                _ => Err("The game launch link is incomplete".to_string()),
+            })
+        })
+    {
+        return Some(request.map(|request| CliAction::Launch {
+            request,
+            from_protocol: true,
+        }));
+    }
+
+    let rest = args.get(1..).unwrap_or_default();
+    match first {
+        "-h" | "--help" | "help" => Some(Ok(CliAction::Help)),
+        "-V" | "--version" | "version" => Some(Ok(CliAction::Version)),
+        "status" => Some(Ok(CliAction::Status {
+            json: rest.iter().any(|a| a == "--json"),
+        })),
+        "auth" => Some(parse_auth_args(rest)),
+        "list-games" => Some(Ok(CliAction::ListGames {
+            json: rest.iter().any(|a| a == "--json"),
+        })),
+        "list-browser-games" => Some(Ok(CliAction::ListBrowserGames {
+            json: rest.iter().any(|a| a == "--json"),
+        })),
+        "launch" => Some(parse_launch_cmd_args(rest).and_then(|product_id| {
+            validate_launch_request(product_id, None).map(|request| CliAction::Launch {
+                request,
+                from_protocol: false,
+            })
+        })),
+        "install" => Some(parse_install_args(rest)),
+        "uninstall" => Some(parse_product_cmd_args("uninstall", rest).and_then(
+            |(product_id, game_type)| {
+                validate_product_id(&product_id)?;
+                let gt = match game_type {
+                    Some(t) => Some(validate_game_type(&t)?),
+                    None => None,
+                };
+                Ok(CliAction::Uninstall {
+                    product_id,
+                    game_type: gt,
+                })
+            },
+        )),
+        "handle-protocol" => Some(match rest.first() {
+            Some(uri) if !uri.trim().is_empty() => Ok(CliAction::HandleProtocol {
+                uri: uri.to_string(),
+            }),
+            _ => Err("Usage: dmmgp-native handle-protocol <dmmgameplayer://...>".to_string()),
+        }),
+        "show" | "hide" | "quit" => Some(Ok(CliAction::IpcControl {
+            command: first.to_string(),
+            args: serde_json::json!({}),
+        })),
+        "navigate" => Some(match rest.first() {
+            Some(target) => Ok(CliAction::IpcControl {
+                command: "navigate".to_string(),
+                args: serde_json::json!({ "target": target }),
+            }),
+            None => Err("Usage: dmmgp-native navigate <mygames|store|settings>".to_string()),
+        }),
+        _ => None,
+    }
+}
+
+fn parse_auth_args(args: &[String]) -> Result<CliAction, String> {
+    let mut code = None;
+    let mut url = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--code" => {
+                i += 1;
+                code = args.get(i).cloned();
+            }
+            "--url" => {
+                i += 1;
+                url = args.get(i).cloned();
+            }
+            other => return Err(format!("Unknown auth option: {other}")),
+        }
+        i += 1;
+    }
+    Ok(CliAction::Auth { code, url })
+}
+
+fn parse_launch_cmd_args(args: &[String]) -> Result<String, String> {
+    match args {
+        [product_id] if !product_id.starts_with('-') => Ok(product_id.clone()),
+        _ => Err("Usage: dmmgp-native launch <product-id>".to_string()),
+    }
+}
+
+fn parse_product_cmd_args(name: &str, args: &[String]) -> Result<(String, Option<String>), String> {
+    let mut product_id: Option<String> = None;
+    let mut game_type: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--type" => {
+                i += 1;
+                game_type = Some(
+                    args.get(i)
+                        .ok_or_else(|| format!("Missing value for --type in {name}"))?
+                        .clone(),
+                );
+            }
+            other if !args[i].starts_with('-') && product_id.is_none() => {
+                product_id = Some(other.to_string());
+            }
+            other => return Err(format!("Unexpected argument in {name}: {other}")),
+        }
+        i += 1;
+    }
+    let product_id = product_id
+        .ok_or_else(|| format!("Usage: dmmgp-native {name} <product-id> [--type <GCL|ACL>]"))?;
+    Ok((product_id, game_type))
+}
+
+fn parse_install_args(args: &[String]) -> Result<CliAction, String> {
+    let mut product_id: Option<String> = None;
+    let mut game_type: Option<String> = None;
+    let mut install_dir: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dir" => {
+                i += 1;
+                install_dir = Some(args.get(i).ok_or("Missing value for --dir")?.clone());
+            }
+            "--type" => {
+                i += 1;
+                game_type = Some(args.get(i).ok_or("Missing value for --type")?.clone());
+            }
+            other if !args[i].starts_with('-') && product_id.is_none() => {
+                product_id = Some(other.to_string());
+            }
+            other => return Err(format!("Unexpected argument in install: {other}")),
+        }
+        i += 1;
+    }
+    let product_id = product_id
+        .ok_or("Usage: dmmgp-native install <product-id> [--dir <path>] [--type <GCL|ACL>]")?;
+    validate_product_id(&product_id)?;
+    let game_type = match game_type {
+        Some(t) => Some(validate_game_type(&t)?),
+        None => None,
+    };
+    Ok(CliAction::Install {
+        product_id,
+        game_type,
+        install_dir,
+    })
+}
+
+fn validate_product_id(product_id: &str) -> Result<(), String> {
+    if product_id.is_empty()
+        || !product_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err("The product ID contains unsupported characters".into());
+    }
+    Ok(())
+}
+
+fn validate_game_type(game_type: &str) -> Result<String, String> {
+    let normalized = game_type.to_ascii_uppercase();
+    if !matches!(normalized.as_str(), "GCL" | "ACL" | "GMAIN" | "AMAIN") {
+        return Err("The game type is not supported".into());
+    }
+    Ok(normalized)
+}
+
+fn validate_launch_request(
+    product_id: String,
+    game_type: Option<String>,
+) -> Result<LaunchRequest, String> {
+    validate_product_id(&product_id)?;
+    let game_type = match game_type {
+        Some(gt) => Some(validate_game_type(&gt)?),
+        None => None,
+    };
+    Ok(LaunchRequest {
+        product_id,
+        game_type,
+    })
+}
+
+#[cfg(target_os = "linux")]
+async fn execute_cli_action(action: CliAction) -> Result<(), String> {
+    match action {
+        CliAction::Help | CliAction::Version => Ok(()),
+        CliAction::IpcControl { command, args } => {
+            let resp = try_ipc_call(&command, args)
+                .ok_or("No running dmmgp-native GUI instance found on IPC socket")??;
+            if !resp.ok {
+                return Err(resp
+                    .error
+                    .unwrap_or_else(|| "IPC command failed".to_string()));
+            }
+            if let Some(msg) = resp.message {
+                println!("{msg}");
+            }
+            Ok(())
+        }
+        CliAction::Status { json } => cli_status(json).await,
+        CliAction::Auth { code, url } => cli_auth(code, url).await,
+        CliAction::ListGames { json } => cli_list_games(json).await,
+        CliAction::ListBrowserGames { json } => cli_list_browser_games(json).await,
+        CliAction::Launch {
+            request,
+            from_protocol,
+        } => launch(request, from_protocol).await,
+        CliAction::Install {
+            product_id,
+            game_type,
+            install_dir,
+        } => cli_install(&product_id, game_type.as_deref(), install_dir.as_deref()).await,
+        CliAction::Uninstall {
+            product_id,
+            game_type,
+        } => cli_uninstall(&product_id, game_type.as_deref()).await,
+        CliAction::HandleProtocol { uri } => cli_handle_protocol(&uri).await,
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_status(json: bool) -> Result<(), String> {
+    if let Some(Ok(resp)) = try_ipc_call("status", serde_json::json!({}))
+        && resp.ok
+        && let Some(data) = resp.data
+    {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?
+            );
+        } else {
+            println!("GUI IPC: running (PID {})", data["pid"]);
+            println!("Version: {}", data["version"].as_str().unwrap_or("unknown"));
+            println!(
+                "Session: {}",
+                if data["logged_in"].as_bool().unwrap_or(false) {
+                    data["nickname"].as_str().unwrap_or("logged in")
+                } else {
+                    "not logged in"
+                }
+            );
+            let runner = data["selected_runner_path"].as_str().unwrap_or("");
+            println!(
+                "Proton:  {}",
+                if runner.is_empty() {
+                    "(auto-detect)"
+                } else {
+                    runner
+                }
+            );
+        }
+        return Ok(());
+    }
+
+    let paths = AppPaths::from_xdg();
+    let client = DmmClient::new();
+    let settings = read_settings(&paths).unwrap_or_default();
+    let logged_in = client
+        .session
+        .access_token
+        .as_deref()
+        .is_some_and(|t| !t.is_empty());
+    let proton = RunnerManager::resolve_proton_runner(&settings.selected_runner_path).ok();
+    if json {
+        let data = serde_json::json!({
+            "running": false,
+            "version": env!("CARGO_PKG_VERSION"),
+            "logged_in": logged_in,
+            "nickname": client.session.nickname,
+            "user_id": client.session.user_id,
+            "proton_runner": proton,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("GUI IPC: not running");
+        println!("Version: {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "Session: {}",
+            if logged_in {
+                client.session.nickname.as_deref().unwrap_or("logged in")
+            } else {
+                "not logged in"
+            }
+        );
+        println!("Proton:  {}", proton.as_deref().unwrap_or("not found"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_auth(code: Option<String>, url: Option<String>) -> Result<(), String> {
+    let mut client = DmmClient::new();
+    let auth_code = if let Some(c) = code {
+        c
+    } else if let Some(u) = url {
+        UriSchemeHandler::parse(&u)
+            .and_then(|p| p.auth_code)
+            .ok_or("Could not extract auth code from URI")?
+    } else {
+        let login_url = client.get_login_url().await?;
+        println!("Open this URL in your browser to sign in:\n  {login_url}");
+        print!("Paste the callback dmmgameplayer:// URL or auth code: ");
+        let _ = std::io::stdout().flush();
+        let mut input = String::new();
+        std::io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| format!("Failed to read input: {e}"))?;
+        let trimmed = input.trim();
+        if trimmed.starts_with("dmmgameplayer://") {
+            UriSchemeHandler::parse(trimmed)
+                .and_then(|p| p.auth_code)
+                .ok_or("Could not extract auth code from callback URI")?
+        } else {
+            trimmed.to_string()
+        }
+    };
+
+    if auth_code.is_empty() {
+        return Err("Empty authorization code".to_string());
+    }
+    client.issue_token(&auth_code).await?;
+    println!(
+        "Signed in as {}",
+        client.session.nickname.as_deref().unwrap_or("DMM User")
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_list_games(json: bool) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    let client = authenticated_client(&paths).await?;
+    let games = client.get_my_games().await.map_err(String::from)?;
+    let configs = read_game_configs(&paths)?;
+    if json {
+        let rows: Vec<serde_json::Value> = games
+            .iter()
+            .map(|g| {
+                let installed = configs
+                    .get(&g.product_id)
+                    .and_then(|c| c.install_path.as_deref())
+                    .is_some_and(|p| Path::new(p).exists());
+                serde_json::json!({
+                    "product_id": g.product_id,
+                    "title": g.title,
+                    "game_type": g.game_type,
+                    "is_adult": g.is_adult,
+                    "installed": installed,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("List of games ({}):", games.len());
+        for (idx, g) in games.iter().enumerate() {
+            let installed = configs
+                .get(&g.product_id)
+                .and_then(|c| c.install_path.as_deref())
+                .is_some_and(|p| Path::new(p).exists());
+            let mut flags = Vec::new();
+            if installed {
+                flags.push("INSTALLED");
+            }
+            if g.is_adult {
+                flags.push("R18");
+            }
+            let suffix = if flags.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", flags.join(", "))
+            };
+            println!(
+                "{}. {} - {} ({}){}",
+                idx + 1,
+                g.title,
+                g.product_id,
+                g.game_type,
+                suffix
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_list_browser_games(json: bool) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    let client = authenticated_client(&paths).await?;
+    let games = client.get_my_browser_games().await?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&games).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("Browser games ({}):", games.len());
+        for (idx, g) in games.iter().enumerate() {
+            let tag = if g.is_adult { " [R18]" } else { "" };
+            println!("{}. {} - {}{}", idx + 1, g.title, g.product_id, tag);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn resolve_game_type_for_product(
+    client: &DmmClient,
+    product_id: &str,
+    explicit: Option<&str>,
+) -> Result<String, String> {
+    if let Some(gt) = explicit {
+        return Ok(gt.to_string());
+    }
+    let games = client.get_my_games().await.map_err(String::from)?;
+    games
+        .into_iter()
+        .find(|g| g.product_id.eq_ignore_ascii_case(product_id))
+        .map(|g| g.game_type)
+        .ok_or_else(|| format!("Could not find {product_id} in My Games; pass --type <GCL|ACL>"))
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_install(
+    product_id: &str,
+    explicit_type: Option<&str>,
+    install_dir: Option<&str>,
+) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    paths.ensure_dirs().map_err(|e| e.to_string())?;
+    let client = authenticated_client(&paths).await?;
+    let settings = read_settings(&paths)?;
+    let game_type = resolve_game_type_for_product(&client, product_id, explicit_type).await?;
+    let mut configs = read_game_configs(&paths)?;
+
+    let target_dir = install_dir
+        .map(PathBuf::from)
+        .or_else(|| {
+            configs
+                .get(product_id)
+                .and_then(|c| c.install_path.as_deref())
+                .filter(|p| !p.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| {
+            if settings.default_install_root.trim().is_empty() {
+                paths.games_root().join(product_id)
+            } else {
+                PathBuf::from(&settings.default_install_root).join(product_id)
+            }
+        });
+
+    let install_info = client.get_install_info(product_id, &game_type).await?;
+    let file_list = client.get_file_list_info(product_id, &game_type).await?;
+    let manifest = client.get_manifest(&file_list.file_list_url).await?;
+
+    println!(
+        "Installing {} ({}) into {}...",
+        install_info.title,
+        product_id,
+        target_dir.display()
+    );
+    let outcome = crate::downloader::Downloader::download_game(
+        None,
+        product_id.to_string(),
+        install_info.title.clone(),
+        target_dir.clone(),
+        manifest,
+        file_list.sign,
+        false,
+        settings.download_speed_limit_kbps,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await?;
+
+    if matches!(outcome, crate::downloader::DownloadOutcome::Cancelled) {
+        return Err("Download cancelled".to_string());
+    }
+
+    let entry = configs
+        .entry(product_id.to_string())
+        .or_insert_with(|| GameCustomConfig {
+            product_id: product_id.to_string(),
+            install_path: None,
+            launch_executable_path: None,
+            runner_path: None,
+            wine_prefix: None,
+            custom_wrapper: None,
+            extra_env: HashMap::new(),
+            discrete_gpu: false,
+            installed_version: None,
+            playtime_seconds: 0,
+            last_played_at: None,
+        });
+    entry.install_path = Some(target_dir.to_string_lossy().to_string());
+    entry.installed_version = Some(install_info.latest_version);
+    storage::write_json(&paths.config_file("game_configs.json"), &configs, false)
+        .map_err(|e| e.to_string())?;
+    println!("Installed {} successfully.", install_info.title);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_uninstall(product_id: &str, game_type: Option<&str>) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    let mut configs = read_game_configs(&paths)?;
+    let cfg = configs
+        .get(product_id)
+        .ok_or("install_information_not_found")?;
+    let install_path = cfg
+        .install_path
+        .clone()
+        .ok_or("no_install_location_is_recorded")?;
+
+    if let Some(gt) = game_type {
+        let client = DmmClient::new();
+        let _ = client.get_uninstall_info(product_id, gt).await;
+    }
+    if let Some(target) =
+        crate::download_commands::resolve_uninstall_target(Path::new(&install_path), &paths)?
+    {
+        std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+    }
+    crate::desktop_entry::remove_game_entry(product_id);
+    configs.remove(product_id);
+    storage::write_json(&paths.config_file("game_configs.json"), &configs, false)
+        .map_err(|e| e.to_string())?;
+    println!("Uninstalled {product_id}.");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_handle_protocol(uri: &str) -> Result<(), String> {
+    let parsed = UriSchemeHandler::parse(uri).ok_or("Invalid dmmgameplayer:// URI")?;
+    if parsed.action == "play" {
+        let product_id = parsed
+            .product_id
+            .ok_or("The game launch link is incomplete")?;
+        let game_type = parsed.game_type;
+        return launch(
+            LaunchRequest {
+                product_id,
+                game_type,
+            },
+            true,
+        )
+        .await;
+    }
+    if parsed.action == "login"
+        && let Some(code) = parsed.auth_code
+    {
+        if let Some(Ok(resp)) = try_ipc_call("uri", serde_json::json!({ "uri": uri }))
+            && resp.ok
+        {
+            println!("Dispatched login callback to running GUI.");
+            return Ok(());
+        }
+        return cli_auth(Some(code), None).await;
+    }
+
+    if let Some(Ok(resp)) = try_ipc_call("uri", serde_json::json!({ "uri": uri })) {
+        if resp.ok {
+            println!("Dispatched URI to running GUI.");
+            return Ok(());
+        }
+        return Err(resp
+            .error
+            .unwrap_or_else(|| "IPC URI dispatch failed".to_string()));
+    }
+    Err("This URI requires a running dmmgp-native GUI instance".to_string())
+}
+
+#[cfg(target_os = "linux")]
+async fn launch(request: LaunchRequest, from_protocol: bool) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    paths.ensure_dirs().map_err(|error| error.to_string())?;
+    let client = authenticated_client(&paths).await?;
+    let game_type =
+        resolve_game_type_for_product(&client, &request.product_id, request.game_type.as_deref())
+            .await?;
+    let settings = read_settings(&paths)?;
+    let game_configs = read_game_configs(&paths)?;
+    let config = game_configs.get(&request.product_id);
+
+    let runner_path = config
+        .and_then(|game| game.runner_path.clone())
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or(settings.selected_runner_path);
+    let wine_prefix = RunnerManager::resolve_prefix(
+        config
+            .and_then(|game| game.wine_prefix.as_deref())
+            .filter(|prefix| !prefix.trim().is_empty())
+            .unwrap_or(&settings.default_wine_prefix),
+    );
+    let custom_wrapper = config
+        .and_then(|game| game.custom_wrapper.clone())
+        .filter(|wrapper| !wrapper.trim().is_empty())
+        .unwrap_or(settings.custom_wrapper);
+    let mut extra_env = settings.extra_env;
+    if let Some(config) = config {
+        extra_env.extend(config.extra_env.clone());
+    }
+    let game_dir = config
+        .and_then(|game| game.install_path.as_deref())
+        .filter(|path| !path.trim().is_empty() && Path::new(path).exists())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.games_root().join(&request.product_id));
+    if !game_dir.is_dir() {
+        return Err(format!(
+            "Game install directory does not exist: {}",
+            game_dir.display()
+        ));
+    }
+
+    let runner_path = RunnerManager::resolve_proton_runner(&runner_path)?;
+    let is_proton = true;
+    let effective_prefix = RunnerManager::effective_prefix(&runner_path, &wine_prefix);
+
+    let launch = client.launch_game(&request.product_id, &game_type).await?;
+
+    if let Some(token) = &launch.drm_auth_token {
+        RunnerManager::write_drm_token(&request.product_id, token, &effective_prefix, is_proton)?;
+    }
+
+    #[cfg(target_os = "linux")]
+    let (concurrent_prefix_launch, launch_lock) =
+        if is_proton && settings.use_umu && RunnerManager::find_umu_run().is_some() {
+            let prefix = proton_data_path(&wine_prefix);
+            let lock_prefix = prefix.clone();
+            let lock = tokio::task::spawn_blocking(move || {
+                crate::runner::PrefixLaunchLock::acquire(&lock_prefix)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            let ready_prefix = prefix.clone();
+            let ready = tokio::task::spawn_blocking(move || {
+                crate::runner::umu_prefix_is_ready(&ready_prefix)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            (ready, Some((prefix, lock)))
+        } else {
+            (false, None)
+        };
+
+    let (mut child, launch_executable) = RunnerManager::spawn_game(
+        &runner_path,
+        is_proton,
+        &wine_prefix,
+        &game_dir,
+        &launch.exec_file_name,
+        &launch.execute_args,
+        &custom_wrapper,
+        &extra_env,
+        settings.use_umu,
+        concurrent_prefix_launch,
+        config.is_some_and(|game| game.discrete_gpu),
+    )?;
+    let pid = child.id();
+
+    {
+        let product_id = request.product_id.clone();
+        let executable_for_icon = launch_executable.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = crate::desktop_entry::refresh_game_icon(&product_id, &executable_for_icon);
+        });
+    }
+
+    let game_title = launch.title.as_deref().unwrap_or(&request.product_id);
+    if from_protocol {
+        notify_launch_success(&paths, &request.product_id, game_title, pid).await;
+    } else {
+        println!("Launched {game_title} (PID: {pid})");
+    }
+
+    #[cfg(target_os = "linux")]
+    crate::window_identity::watch_game_windows(
+        pid,
+        request.product_id.clone(),
+        launch_executable.clone(),
+    );
+
+    #[cfg(target_os = "linux")]
+    if let Some((prefix, lock)) = launch_lock {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !crate::runner::umu_prefix_is_ready(&prefix)
+            && tokio::time::Instant::now() < deadline
+            && matches!(child.try_wait(), Ok(None))
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        drop(lock);
+    }
+
+    let status = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Could not wait for game process: {error}"))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Game {} exited with status {status}",
+            request.product_id
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn authenticated_client(paths: &AppPaths) -> Result<DmmClient, String> {
+    let client = DmmClient::new();
+    if client
+        .session
+        .access_token
+        .as_deref()
+        .is_some_and(|token| !token.is_empty())
+    {
+        return Ok(client);
+    }
+
+    let auth_lock_path = paths.state.join("bootstrap-auth");
+    let auth_lock = tokio::task::spawn_blocking(move || {
+        crate::runner::PrefixLaunchLock::acquire(&auth_lock_path)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let client = DmmClient::new();
+    if client
+        .session
+        .access_token
+        .as_deref()
+        .is_some_and(|token| !token.is_empty())
+    {
+        return Ok(client);
+    }
+
+    let login_url = client.get_login_url().await?;
+    Command::new("xdg-open")
+        .arg(login_url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not open the sign-in page: {error}"))?;
+    logging::log_line(
+        paths,
+        "bootstrap sign-in required; opened the browser and waiting for the app callback",
+    );
+    notify_user(
+        "Sign-in required",
+        "Complete DMM sign-in in your browser to continue launching the game.",
+    );
+
+    const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
+    let deadline = Instant::now() + AUTH_TIMEOUT;
+    let session_file = paths.config_file("session.json");
+    loop {
+        if let storage::Loaded::Present(session) = storage::read_json::<UserSession>(&session_file)
+            && session
+                .access_token
+                .as_deref()
+                .is_some_and(|token| !token.is_empty())
+        {
+            drop(auth_lock);
+            return Ok(DmmClient::new());
+        }
+        if Instant::now() >= deadline {
+            return Err("Sign-in was not completed before the launcher timed out".into());
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_settings(paths: &AppPaths) -> Result<RunnerSettings, String> {
+    match storage::read_json(&paths.config_file("settings.json")) {
+        storage::Loaded::Present(settings) => Ok(settings),
+        storage::Loaded::Missing => Ok(RunnerSettings::default()),
+        storage::Loaded::Corrupt => Err("The saved game settings could not be read".into()),
+        storage::Loaded::Newer => Err("The saved game settings require a newer app version".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_game_configs(paths: &AppPaths) -> Result<HashMap<String, GameCustomConfig>, String> {
+    match storage::read_json(&paths.config_file("game_configs.json")) {
+        storage::Loaded::Present(configs) => Ok(configs),
+        storage::Loaded::Missing => Ok(HashMap::new()),
+        storage::Loaded::Corrupt => Err("The saved game configurations could not be read".into()),
+        storage::Loaded::Newer => {
+            Err("The saved game configurations require a newer app version".into())
+        }
+    }
+}
+
+fn report_error(error: &str) {
+    let paths = AppPaths::from_xdg();
+    logging::log_line(&paths, &format!("bootstrap CLI failed: {error}"));
+    eprintln!("{error}");
+}
+
+fn notify_user(title: &str, message: &str) {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = send_notification(title, message) {
+        eprintln!("Could not show desktop notification: {error}");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (title, message);
+}
+
+#[cfg(target_os = "linux")]
+async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &str, pid: u32) {
+    let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
+    let notification_title = "DMM Game Player";
+    let notification_body = format!("Launched {game_title} (PID: {pid})");
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        crate::portal::notify(&notification_id, notification_title, &notification_body),
+    )
+    .await
+    {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => logging::log_line(
+            paths,
+            &format!("Portal launch notification failed: {error}"),
+        ),
+        Err(_) => logging::log_line(paths, "Portal launch notification timed out"),
+    }
+
+    let title = notification_title.to_string();
+    let body = notification_body;
+    match tokio::task::spawn_blocking(move || send_notification(&title, &body)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => logging::log_line(
+            paths,
+            &format!("Fallback launch notification failed: {error}"),
+        ),
+        Err(error) => logging::log_line(
+            paths,
+            &format!("Fallback launch notification task failed: {error}"),
+        ),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send_notification(title: &str, message: &str) -> Result<(), String> {
+    let status = Command::new("notify-send")
+        .args([title, message])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("notify-send exited with status {status}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_subcommand_accepts_product_id_without_type() {
+        let action = parse_cli_action(&["launch".into(), "my_game-1".into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            action,
+            CliAction::Launch {
+                request: LaunchRequest {
+                    product_id: "my_game-1".to_string(),
+                    game_type: None,
+                },
+                from_protocol: false,
+            }
+        );
+        assert!(
+            parse_cli_action(&[
+                "launch".into(),
+                "my_game-1".into(),
+                "--type".into(),
+                "GCL".into()
+            ])
+            .unwrap()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cli_rejects_path_like_product_ids_and_unknown_types() {
+        assert!(validate_launch_request("../other".into(), Some("GCL".into())).is_err());
+        assert!(validate_launch_request("game".into(), Some("UNKNOWN".into())).is_err());
+        assert!(parse_cli_action(&["--bootstrap-launch".into()]).is_none());
+        assert!(parse_cli_action(&["-list-games".into()]).is_none());
+    }
+
+    #[test]
+    fn game_protocol_links_dispatch_to_the_bootstrapper() {
+        let args = vec!["dmmgameplayer://play/GCL/umamusume/cl/win".to_string()];
+        let action = parse_cli_action(&args).unwrap().unwrap();
+        assert_eq!(
+            action,
+            CliAction::Launch {
+                request: LaunchRequest {
+                    product_id: "umamusume".to_string(),
+                    game_type: Some("GCL".to_string()),
+                },
+                from_protocol: true,
+            }
+        );
+        assert!(parse_cli_action(&["--hidden".into()]).is_none());
+    }
+
+    #[test]
+    fn cli_supports_subcommands_and_ipc_commands() {
+        assert_eq!(
+            parse_cli_action(&["list-games".into(), "--json".into()])
+                .unwrap()
+                .unwrap(),
+            CliAction::ListGames { json: true }
+        );
+        assert_eq!(
+            parse_cli_action(&[
+                "install".into(),
+                "gakumas".into(),
+                "--dir".into(),
+                "/tmp/gakumas".into()
+            ])
+            .unwrap()
+            .unwrap(),
+            CliAction::Install {
+                product_id: "gakumas".to_string(),
+                game_type: None,
+                install_dir: Some("/tmp/gakumas".to_string()),
+            }
+        );
+        assert_eq!(
+            parse_cli_action(&["navigate".into(), "mygames".into()])
+                .unwrap()
+                .unwrap(),
+            CliAction::IpcControl {
+                command: "navigate".to_string(),
+                args: serde_json::json!({ "target": "mygames" }),
+            }
+        );
+    }
+}

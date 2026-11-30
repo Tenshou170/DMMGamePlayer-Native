@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=Game Launcher
+{{#if comment}}Comment={{comment}}
+{{/if}}Categories={{categories}}
+Exec={{exec}} %u
+TryExec={{exec}}
+Icon={{icon}}
+Terminal=false
+MimeType=x-scheme-handler/dmmgameplayer;
+Keywords=DMM;GAMES;FANZA;Launcher;
+StartupNotify=true
+StartupWMClass=dmmgp-native
+X-AppStream-Id=io.github.tenshou170.dmmgp-native

@@ -1,0 +1,51 @@
+# Maintainer: Tenshou170
+#
+# Build with `./packaging/build-packages.sh arch` from the repository root. The
+# wrapper stages this PKGBUILD and its source archive outside the checkout.
+#
+# The launcher is native (GTK/WebKitGTK); Proton (Steam Proton, GE-Proton, or
+# umu-run) is only needed at runtime to start the Windows games themselves.
+
+package_json="${DMMGP_PACKAGE_JSON:-../../package.json}"
+pkgname="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$package_json")"
+pkgver="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$package_json")"
+pkgrel=1
+pkgdesc='Independent Linux-native reimplementation of DMM Game Player'
+url='https://github.com/Tenshou170/DMMGamePlayer-Native'
+arch=('x86_64')
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'gtk3' 'webkit2gtk-4.1' 'libsoup3' 'openssl' 'xdg-utils')
+makedepends=('cargo' 'rust' 'nodejs' 'npm' 'pkgconf' 'python' 'librsvg')
+optdepends=(
+  'steam: provides Proton builds for running Windows games (recommended)'
+  'umu-launcher: run Proton builds cleanly via umu-run (recommended)'
+  'winetricks: prefix tweaks and WebView2 runtime setup via umu-run'
+  'xdg-desktop-portal: native folder picker and desktop notifications'
+  'libayatana-appindicator: system tray icon support'
+  'noto-fonts-cjk: Japanese text rendering for store and game titles'
+  'gamemode: optional GameMode wrapper support on launch'
+  'vulkan-tools: Vulkan adapter info in the diagnostics view'
+  'curl: fallback WebView2 Evergreen installer download'
+)
+install="$pkgname.install"
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export npm_config_cache="$srcdir/npm-cache"
+  npm ci --no-audit --no-fund
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+
+  install -Dm755 "src-tauri/target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  packaging/install-linux-assets.sh "$pkgdir"
+}

@@ -1,0 +1,1165 @@
+/* Theme, typography and control metrics for DMM Game Player (Native).
+ *
+ * Tokens live here instead of in a component so every surface — the launcher page,
+ * component views and dialogs — reads the same palette, font stack and control size.
+ */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Typography.
+   * The client ships no webfont: it must use the faces the desktop already has.
+   * fontconfig resolves `ja` to "Noto Sans CJK JP" on Linux, so it leads the stack;
+   * "Noto Sans JP" alone is Latin-only there and would let Japanese fall through to
+   * whatever fontconfig picks for the missing glyphs. */
+  --dmm-font-sans:
+    "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo",
+    "BIZ UDPGothic", system-ui, sans-serif;
+  --dmm-font-mono:
+    "Cascadia Code", "JetBrains Mono", "Source Code Pro", ui-monospace, "DejaVu Sans Mono",
+    monospace;
+
+  /* Brand */
+  --dmm-red: #e60012;
+  --dmm-orange: #f37021;
+  /* Blue is a fill/border colour: white on it, and it on white, both clear 4.5:1. */
+  --dmm-blue: #1467e0;
+  --dmm-focus-ring: #1467e0;
+  /* Blue *text* has to move in opposite directions per theme — dark ink on light, light
+     ink on dark — so the brand blue cannot serve both and gets its own token. */
+  --dmm-blue-text: #1467e0;
+  /* Brand accents stay vivid; filled actions use a deeper orange for legible white labels. */
+  --dmm-action-bg: #c44806;
+  --dmm-action-hover: #ad3f05;
+  --dmm-action-text: #ffffff;
+
+  /* Surfaces */
+  --dmm-canvas-bg: #f4f5f7;
+  --dmm-surface: #ffffff;
+  --dmm-surface-muted: #f9fafb;
+  --dmm-surface-sunken: #f3f4f6;
+  --dmm-modal-backdrop: rgba(15, 17, 20, 0.58);
+  --dmm-shadow-card: 0 1px 3px rgba(35, 31, 32, 0.08);
+  --dmm-shadow-card-hover: 0 5px 16px rgba(35, 31, 32, 0.14);
+  --dmm-shadow-menu: 0 8px 26px rgba(20, 24, 32, 0.2);
+  --dmm-shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.32);
+  --dmm-shadow-dock: 0 -3px 12px rgba(0, 0, 0, 0.25);
+  --dmm-scrollbar-track: #eef0f3;
+  --dmm-scrollbar-thumb: #a6aeb9;
+
+  /* Text */
+  --dmm-text-main: #231f20;
+  --dmm-text-muted: #6b7280;
+  --dmm-text-inverse: #ffffff;
+
+  /* Lines */
+  --dmm-gray-border: #e2e4e8;
+  --dmm-border-strong: #d5d9dc;
+
+  /* Dark chrome (download dock, and the top bar's palette). Deliberately identical in both
+     themes, like the official client: painting the dock with `--dmm-text-main` made it
+     near-white on dark settings and swallowed its own white labels. */
+  --dmm-chrome-bg: #231f20;
+  --dmm-chrome-surface: #2b2728;
+  --dmm-chrome-border: #3d3b3c;
+  --dmm-chrome-border-strong: #4b5563;
+  --dmm-chrome-text: #ffffff;
+  --dmm-chrome-text-muted: #d1d5db;
+  --dmm-chrome-hover: #332f30;
+  --dmm-chrome-track: rgba(255, 255, 255, 0.16);
+  --dmm-shadow-chrome-menu: 0 8px 24px rgba(0, 0, 0, 0.56);
+  --dmm-currency-m: #555555;
+  --dmm-currency-g: #9e6200;
+  --dmm-currency-p: #006f9e;
+
+  /* Feedback.
+   * Every text/bg pair here is meant to clear 4.5:1 in its own theme. The `-bg` and
+   * `-border` companions exist because a literal pastel chip cannot be dark-themed:
+   * it would stay bright inside a dark card. */
+  --dmm-danger: #b3261e;
+  --dmm-danger-bg: #fee2e2;
+  --dmm-danger-border: #f2c4c0;
+  --dmm-danger-action: #b3261e;
+  --dmm-danger-action-hover: #8f1c17;
+  --dmm-danger-action-text: #ffffff;
+  --dmm-success-text: #2c7849;
+  --dmm-success-bg: #e8f5ec;
+  --dmm-warn-bg: #fffbeb;
+  --dmm-warn-border: #fde68a;
+  --dmm-warn-text: #92400e;
+  --dmm-info-bg: #eef2ff;
+  --dmm-info-border: #c7d2fe;
+  --dmm-info-text: #3730a3;
+  /* Step-up mission chips: the only purple state, otherwise unrepresented. */
+  --dmm-stepup-bg: #fdf0ed;
+  --dmm-stepup-border: #f0c2e8;
+  --dmm-stepup-text: #a21caf;
+  /* Orange as *text*. The brand orange is a background colour; at 12px it only
+   * reaches 3:1 on white, so text uses this darker ink instead. */
+  --dmm-orange-ink: #b85400;
+
+  /* GAMES rank gauge. It is its own track token rather than `surface-sunken`: that value
+   * is invisible on a white card and on the dark account menu, which left the gauge with
+   * no shape at all (it read as a stray divider). */
+  --dmm-gauge-track: #e3e7ee;
+  --dmm-gauge-fill: linear-gradient(90deg, #f59e0b 0%, #f97316 100%);
+
+  /* FANZA switch dialog (the official age gate): rose header + brand wordmark. A pastel
+   * header cannot survive dark mode, so every gate colour is a token with a rose-ink pair. */
+  --dmm-fanza-header-bg: linear-gradient(180deg, #fdeef3 0%, #fce4ed 100%);
+  --dmm-fanza-header-border: #f6d7e4;
+  --dmm-fanza-wordmark: #c8105f;
+  --dmm-fanza-yes-hover: #a90d50;
+  --dmm-fanza-lead: #33272d;
+  --dmm-fanza-sub: #7d6773;
+  --dmm-fanza-question: #d6246e;
+  --dmm-fanza-no-bg: #ffffff;
+  --dmm-fanza-no-bg-hover: #fdf2f7;
+  --dmm-fanza-no-text: #33272d;
+  --dmm-fanza-no-border: #d8c3cd;
+
+  /* Control metrics (see the parity rules below) */
+  --dmm-control-h: 32px;
+  --dmm-control-h-sm: 28px;
+  --dmm-control-radius: 4px;
+  --dmm-control-gap: 8px;
+  --dmm-radius-card: 6px;
+  --dmm-radius-dialog: 8px;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --dmm-canvas-bg: #14161a;
+  --dmm-surface: #1d2026;
+  --dmm-surface-muted: #252932;
+  --dmm-surface-sunken: #181b20;
+  --dmm-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --dmm-shadow-card-hover: 0 5px 18px rgba(0, 0, 0, 0.4);
+  --dmm-shadow-menu: 0 8px 26px rgba(0, 0, 0, 0.5);
+  --dmm-shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.62);
+  --dmm-shadow-dock: 0 -3px 14px rgba(0, 0, 0, 0.45);
+  --dmm-scrollbar-track: #1a1d23;
+  --dmm-scrollbar-thumb: #4a5260;
+  --dmm-text-main: #eceff4;
+  --dmm-text-muted: #a3abb8;
+  --dmm-gray-border: #313642;
+  /* Light value was 1.8:1 against the surface: input outlines disappeared. */
+  --dmm-border-strong: #667085;
+  --dmm-focus-ring: #79b0fb;
+  --dmm-blue-text: #79b0fb;
+  --dmm-danger: #ff8a80;
+  --dmm-danger-bg: #3b1d1d;
+  --dmm-danger-border: #6b2b28;
+  --dmm-success-text: #6ee7b7;
+  --dmm-success-bg: #14322a;
+  --dmm-warn-bg: #2b2314;
+  --dmm-warn-border: #5c4619;
+  --dmm-warn-text: #fcd34d;
+  --dmm-info-bg: #1e293b;
+  --dmm-info-border: #334155;
+  --dmm-info-text: #93c5fd;
+  --dmm-stepup-bg: #3a2438;
+  --dmm-stepup-border: #6b3362;
+  --dmm-stepup-text: #f0abfc;
+  --dmm-orange-ink: #fb923c;
+  --dmm-gauge-track: #3b4250;
+  --dmm-gauge-fill: linear-gradient(90deg, #fbbf24 0%, #fb923c 100%);
+  --dmm-fanza-header-bg: linear-gradient(180deg, #33141f 0%, #2a1019 100%);
+  --dmm-fanza-header-border: #4b2233;
+  --dmm-fanza-wordmark: #ff5f9e;
+  --dmm-fanza-yes-hover: #de347a;
+  --dmm-fanza-lead: #f6e6ee;
+  --dmm-fanza-sub: #cba9b8;
+  --dmm-fanza-question: #ff86b7;
+  --dmm-fanza-no-bg: #2a2e36;
+  --dmm-fanza-no-bg-hover: #343a44;
+  --dmm-fanza-no-text: #eceff4;
+  --dmm-fanza-no-border: #5b6270;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --dmm-canvas-bg: #14161a;
+    --dmm-surface: #1d2026;
+    --dmm-surface-muted: #252932;
+    --dmm-surface-sunken: #181b20;
+    --dmm-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.24);
+    --dmm-shadow-card-hover: 0 5px 18px rgba(0, 0, 0, 0.4);
+    --dmm-shadow-menu: 0 8px 26px rgba(0, 0, 0, 0.5);
+    --dmm-shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.62);
+    --dmm-shadow-dock: 0 -3px 14px rgba(0, 0, 0, 0.45);
+    --dmm-scrollbar-track: #1a1d23;
+    --dmm-scrollbar-thumb: #4a5260;
+    --dmm-text-main: #eceff4;
+    --dmm-text-muted: #a3abb8;
+    --dmm-gray-border: #313642;
+    --dmm-border-strong: #667085;
+    --dmm-focus-ring: #79b0fb;
+    --dmm-blue-text: #79b0fb;
+    --dmm-danger: #ff8a80;
+    --dmm-danger-bg: #3b1d1d;
+    --dmm-danger-border: #6b2b28;
+    --dmm-success-text: #6ee7b7;
+    --dmm-success-bg: #14322a;
+    --dmm-warn-bg: #2b2314;
+    --dmm-warn-border: #5c4619;
+    --dmm-warn-text: #fcd34d;
+    --dmm-info-bg: #1e293b;
+    --dmm-info-border: #334155;
+    --dmm-info-text: #93c5fd;
+    --dmm-stepup-bg: #3a2438;
+    --dmm-stepup-border: #6b3362;
+    --dmm-stepup-text: #f0abfc;
+    --dmm-orange-ink: #fb923c;
+    --dmm-gauge-track: #3b4250;
+    --dmm-gauge-fill: linear-gradient(90deg, #fbbf24 0%, #fb923c 100%);
+    --dmm-fanza-header-bg: linear-gradient(180deg, #33141f 0%, #2a1019 100%);
+    --dmm-fanza-header-border: #4b2233;
+    --dmm-fanza-wordmark: #ff5f9e;
+    --dmm-fanza-yes-hover: #de347a;
+    --dmm-fanza-lead: #f6e6ee;
+    --dmm-fanza-sub: #cba9b8;
+    --dmm-fanza-question: #ff86b7;
+    --dmm-fanza-no-bg: #2a2e36;
+    --dmm-fanza-no-bg-hover: #343a44;
+    --dmm-fanza-no-text: #eceff4;
+    --dmm-fanza-no-border: #5b6270;
+  }
+}
+
+/* Native form controls inherit the app's own font and palette instead of OS GTK/Qt colors. */
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+  color: inherit;
+}
+
+* {
+  scrollbar-color: var(--dmm-scrollbar-thumb) var(--dmm-scrollbar-track);
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--dmm-scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--dmm-scrollbar-thumb);
+  border: 2px solid var(--dmm-scrollbar-track);
+  border-radius: 999px;
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  background-color: var(--dmm-surface);
+  color: var(--dmm-text-main);
+}
+
+select {
+  color-scheme: inherit;
+}
+
+select option {
+  background-color: var(--dmm-surface);
+  color: var(--dmm-text-main);
+}
+
+select option:checked {
+  background-color: var(--dmm-info-bg);
+  color: var(--dmm-info-text);
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 1px solid var(--dmm-border-strong);
+  background: var(--dmm-surface);
+  color: var(--dmm-action-text);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+input[type="checkbox"] {
+  border-radius: 3px;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]::before {
+  width: 8px;
+  height: 5px;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  content: "";
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform 100ms ease-out;
+}
+
+input[type="radio"]::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+  transform: scale(0);
+  transition: transform 100ms ease-out;
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  border-color: var(--dmm-action-bg);
+  background: var(--dmm-action-bg);
+}
+
+input[type="checkbox"]:checked::before,
+input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:checked::before {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+}
+
+input[type="checkbox"]:checked:hover:not(:disabled),
+input[type="radio"]:checked:hover:not(:disabled) {
+  background: var(--dmm-action-hover);
+  border-color: var(--dmm-action-hover);
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    appearance: auto;
+    accent-color: auto;
+  }
+
+  input[type="checkbox"]::before,
+  input[type="radio"]::before {
+    content: none;
+  }
+}
+
+input[type="range"] {
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--dmm-action-bg) var(--range-progress, 0%),
+    var(--dmm-border-strong) var(--range-progress, 0%)
+  );
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  appearance: none;
+  border: 2px solid var(--dmm-surface);
+  border-radius: 50%;
+  background: var(--dmm-action-bg);
+  box-shadow: 0 0 0 1px var(--dmm-border-strong);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dmm-border-strong);
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--dmm-action-bg);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--dmm-surface);
+  border-radius: 50%;
+  background: var(--dmm-action-bg);
+  box-shadow: 0 0 0 1px var(--dmm-border-strong);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--dmm-text-muted);
+  opacity: 0.78;
+}
+
+/* Japanese UI copy: the official client relies on proportional kana/metrics, and
+ * disabling synthetic weights keeps the 700 accents from smearing in CJK. */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--dmm-canvas-bg);
+}
+
+body {
+  font-family: var(--dmm-font-sans);
+  font-feature-settings: "palt" 1;
+  color: var(--dmm-text-main);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Symbolic icons (components/Icon.svelte) paint with `currentColor`, so they follow
+ * the text colour of the control they sit in, tooltips included. */
+.dmm-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -0.15em;
+}
+
+/* Keyboard focus stays visible app-wide without changing pointer behaviour. */
+:focus-visible {
+  outline: 2px solid var(--dmm-focus-ring);
+  outline-offset: 2px;
+}
+
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  user-select: none;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::after {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  border-right: 1.5px solid var(--dmm-text-muted);
+  border-bottom: 1.5px solid var(--dmm-text-muted);
+  content: "";
+  transform: translateY(-1px) rotate(45deg);
+  transition: transform 120ms ease;
+}
+
+details[open] > summary::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  details > summary::after {
+    transition: none;
+  }
+}
+
+/* Shared action-button variants. Event handlers and native disabled/form behavior stay
+   on the consuming button; this layer owns only their visual role and control sizing. */
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--dmm-control-h);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--dmm-control-radius);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    filter 120ms ease;
+}
+
+.ui-button:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.ui-button--primary {
+  background: var(--dmm-action-bg);
+  border-color: var(--dmm-action-bg);
+  color: var(--dmm-action-text);
+}
+
+.ui-button--primary:hover:not(:disabled) {
+  background: var(--dmm-action-hover);
+  border-color: var(--dmm-action-hover);
+}
+
+.ui-button--secondary {
+  background: var(--dmm-surface);
+  border-color: var(--dmm-border-strong);
+  color: var(--dmm-text-main);
+}
+
+.ui-button--secondary:hover:not(:disabled) {
+  background: var(--dmm-surface-muted);
+  border-color: var(--dmm-blue-text);
+}
+
+.ui-button--flat {
+  background: var(--dmm-surface-muted);
+  border-color: var(--dmm-gray-border);
+  color: var(--dmm-text-main);
+}
+
+.ui-button--flat:hover:not(:disabled) {
+  background: var(--dmm-surface-sunken);
+  border-color: var(--dmm-border-strong);
+}
+
+.ui-button--accent {
+  background: var(--dmm-info-bg);
+  border-color: var(--dmm-info-border);
+  color: var(--dmm-info-text);
+}
+
+.ui-button--accent:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ui-button--danger {
+  background: var(--dmm-danger-bg);
+  border-color: var(--dmm-danger-border);
+  color: var(--dmm-danger);
+}
+
+.ui-button--danger:hover:not(:disabled) {
+  background: var(--dmm-danger-border);
+}
+
+.ui-button[aria-pressed="true"] {
+  background: var(--dmm-info-bg);
+  border-color: var(--dmm-info-border);
+  color: var(--dmm-info-text);
+  font-weight: 700;
+}
+
+.ui-button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--dmm-info-bg);
+  border-color: var(--dmm-info-border);
+  color: var(--dmm-info-text);
+  filter: brightness(1.06);
+}
+
+.ui-button--link {
+  min-height: 0;
+  padding: 2px 4px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--dmm-blue-text);
+}
+
+.ui-button--link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--dmm-blue-text);
+  text-decoration: underline;
+}
+
+.ui-button--icon {
+  width: var(--dmm-control-h);
+  min-width: var(--dmm-control-h);
+  min-height: var(--dmm-control-h);
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--dmm-text-muted);
+}
+
+.ui-button--icon-only {
+  width: var(--dmm-control-h);
+  min-width: var(--dmm-control-h);
+  padding: 0;
+}
+
+.ui-button--icon-only.ui-button--sm {
+  width: var(--dmm-control-h-sm);
+  min-width: var(--dmm-control-h-sm);
+  padding: 0;
+}
+
+.ui-button--icon.ui-button--sm {
+  width: var(--dmm-control-h-sm);
+  min-width: var(--dmm-control-h-sm);
+  padding: 0;
+}
+
+.ui-button--icon:hover:not(:disabled) {
+  background: var(--dmm-surface-muted);
+  color: var(--dmm-text-main);
+}
+
+.ui-button--sm {
+  min-height: var(--dmm-control-h-sm);
+  padding-right: 10px;
+  padding-left: 10px;
+  font-size: 11px;
+}
+
+.ui-button--lg {
+  min-height: 36px;
+  padding-right: 18px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.ui-button--link.ui-button--sm {
+  min-height: 0;
+  padding: 2px 4px;
+}
+
+.ui-button--full-width {
+  width: 100%;
+}
+
+.themed-select .themed-select-trigger.floor-select {
+  width: max-content;
+  padding-right: 14px;
+  padding-left: 14px;
+  border-radius: calc(var(--dmm-control-h) / 2);
+  font-size: 12px;
+}
+
+.themed-select .themed-select-trigger.sort-select {
+  width: max-content;
+  padding-right: 8px;
+  padding-left: 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.themed-select.themed-select.floor-select,
+.themed-select.themed-select.sort-select {
+  width: max-content;
+  flex: 0 0 auto;
+}
+
+.themed-select-trigger.dmm-select,
+.themed-select-trigger.settings-select,
+.themed-select-trigger.onboarding-select {
+  width: 100%;
+}
+
+.ui-button--align-start {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* Dialog footers pair their actions: same width, same height, right-aligned. */
+footer > button {
+  min-height: var(--dmm-control-h);
+  min-width: 120px;
+}
+
+/* An input followed by buttons always uses the same two trailing columns, so the
+   Browse and Reset buttons sit in identical positions in every row. */
+.path-with-buttons {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--dmm-control-gap);
+  align-items: center;
+}
+
+/* Shared modal shell styles (used by LoginModal, ActivationModal, DownloadModal, MissionModal, etc.) */
+.dmm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: var(--dmm-modal-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.dmm-download-dialog {
+  width: 480px;
+  max-width: 100%;
+  max-height: 88vh;
+  background-color: var(--dmm-surface);
+  color: var(--dmm-text-main);
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: var(--dmm-radius-dialog);
+  box-shadow: var(--dmm-shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--dmm-gray-border);
+}
+
+.dialog-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dmm-text-main);
+}
+
+.dialog-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--dmm-text-muted);
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--dmm-gray-border);
+  background-color: var(--dmm-surface-muted);
+}
+
+.dialog-footer > button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.notices-box {
+  font-size: 11px;
+  color: var(--dmm-text-muted);
+  line-height: 1.5;
+  background-color: var(--dmm-surface-muted);
+  padding: 8px 10px;
+  border-radius: 4px;
+  margin: 0;
+}
+
+.notices-box p {
+  margin: 2px 0;
+}
+
+.install-path-group {
+  display: flex;
+  gap: 8px;
+}
+
+.path-input-box {
+  flex: 1;
+  height: var(--dmm-control-h);
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: var(--dmm-control-radius);
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.agreement-loading {
+  font-size: 11px;
+  color: var(--dmm-text-muted);
+  margin: 0;
+}
+
+.agreement-error {
+  font-size: 11px;
+  color: var(--dmm-danger);
+  margin: 0;
+}
+
+.dialog-check-lbl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dmm-text-main);
+  cursor: pointer;
+}
+
+.points-popover-wrap {
+  position: relative;
+}
+
+.points-trigger {
+  cursor: default;
+}
+
+.points-popover-menu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 240px;
+  background-color: var(--dmm-chrome-surface);
+  color: var(--dmm-chrome-text);
+  border: 1px solid var(--dmm-chrome-border-strong);
+  border-radius: 4px;
+  padding: 12px;
+  box-shadow: var(--dmm-shadow-menu);
+  z-index: 200;
+}
+
+.points-popover-wrap:hover .points-popover-menu,
+.points-popover-wrap:focus-within .points-popover-menu {
+  display: block;
+}
+
+.points-popover-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.points-popover-heading {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dmm-chrome-text-muted);
+}
+
+.points-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.points-popover-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--dmm-chrome-text);
+}
+
+.points-popover-refresh {
+  background: none;
+  border: none;
+  color: var(--dmm-chrome-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.points-popover-refresh:hover {
+  color: var(--dmm-chrome-text);
+}
+
+.points-popover-link {
+  background: none;
+  border: none;
+  color: var(--dmm-chrome-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.points-popover-link:hover {
+  color: var(--dmm-chrome-text);
+}
+
+/* Shared settings & game-properties form styles (SettingsModal + GamePropertiesModal) */
+.dmm-settings-dialog {
+  width: min(600px, calc(100vw - 40px));
+  height: min(620px, 88vh);
+  max-height: 88vh;
+  box-sizing: border-box;
+  background-color: var(--dmm-surface);
+  color: var(--dmm-text-main);
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: var(--dmm-radius-dialog);
+  box-shadow: var(--dmm-shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background-color: var(--dmm-surface-muted);
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: 6px;
+  background-color: var(--dmm-surface);
+}
+
+.settings-section-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dmm-text-muted);
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dmm-text-main);
+  cursor: pointer;
+}
+
+.settings-check input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  accent-color: var(--dmm-action-bg);
+}
+
+.settings-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-form-row.settings-form-section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  height: auto;
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: 4px;
+}
+
+.form-lbl {
+  font-size: 12px;
+  color: var(--dmm-text-muted);
+}
+
+.settings-form-section > .form-lbl {
+  color: var(--dmm-text-main);
+  font-weight: 700;
+}
+
+.form-hint {
+  font-size: 10px;
+  color: var(--dmm-text-muted);
+  margin: 0;
+}
+
+.settings-text-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--dmm-control-h);
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--dmm-border-strong);
+  border-radius: var(--dmm-control-radius);
+  color: var(--dmm-text-main);
+  background-color: var(--dmm-surface);
+  font: inherit;
+  font-size: 12px;
+}
+
+.settings-text-input::placeholder {
+  color: var(--dmm-text-muted);
+  opacity: 1;
+}
+
+.settings-text-input:disabled {
+  background-color: var(--dmm-surface-sunken);
+  color: var(--dmm-text-muted);
+  cursor: not-allowed;
+}
+
+.path-with-buttons {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.env-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background-color: var(--dmm-surface-muted);
+  border: 1px solid var(--dmm-gray-border);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-family: var(--dmm-font-mono);
+}
+
+.env-key {
+  font-weight: bold;
+  color: var(--dmm-text-main);
+}
+
+.env-eq {
+  color: var(--dmm-text-muted);
+}
+
+.env-val {
+  flex: 1;
+  color: var(--dmm-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.env-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.env-input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--dmm-control-h);
+  border: 1px solid var(--dmm-border-strong);
+  border-radius: var(--dmm-control-radius);
+  padding: 0 8px;
+  font-size: 12px;
+  font-family: var(--dmm-font-mono);
+}
+
+.winetricks-buttons-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.verb-status-line {
+  font-size: 11px;
+  color: var(--dmm-success-text);
+}
+
+/* Shared generic banner strip & GAMES rank gauge (StoreView, LibraryView, Account popover) */
+.generic-banner-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.generic-banner {
+  border: none;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 6px;
+  overflow: hidden;
+  display: block;
+}
+
+.generic-banner img {
+  width: 100%;
+  display: block;
+  border-radius: 6px;
+}
+
+.generic-banner:hover img {
+  opacity: 0.9;
+}
+
+.rank-live-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 6px;
+}
+
+.rank-badge-img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.rank-live-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dmm-text-main);
+}
+
+.rank-gauge-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dmm-gauge-track);
+  overflow: hidden;
+}
+
+.rank-gauge-fill {
+  height: 100%;
+  background: var(--dmm-gauge-fill);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
