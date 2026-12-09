@@ -13,7 +13,7 @@
   import { modalLayer, modalZ } from "#lib/modal-stack.svelte";
 
   let {
-    settings,
+    settings = $bindable(),
     runners,
     adult,
     loggedIn,
@@ -22,6 +22,7 @@
     onServiceChange,
     onLogin,
     onSubmitLogin,
+    onBrowseInstallRoot,
     onFinish,
     onSkip,
   }: {
@@ -38,11 +39,12 @@
     onLogin: () => void | Promise<void>;
     /** Redeem the pasted redirect URL / code; resolves false and sets `loginError` on failure. */
     onSubmitLogin: (code: string) => Promise<boolean>;
+    onBrowseInstallRoot: () => void;
     onFinish: () => void;
     onSkip: () => void;
   } = $props();
 
-  const LAST_STEP = 3;
+  const LAST_STEP = 4;
   let step = $state(0);
   let authCode = $state("");
   let submitting = $state(false);
@@ -90,10 +92,21 @@
     </header>
 
     <div class="onboarding-steps">
-      {#each [t("sign_in"), t("display_and_theme"), t("runtime"), t("background_and_autostart")] as label, index}
-        <span class="onboarding-step" class:active={index === step} class:done={index < step}>
+      {#each [
+        t("setup_step_sign_in"),
+        t("setup_step_appearance"),
+        t("setup_step_runtime"),
+        t("setup_step_downloads"),
+        t("setup_step_startup"),
+      ] as label, index}
+        <span
+          class="onboarding-step"
+          class:active={index === step}
+          class:done={index < step}
+          aria-current={index === step ? "step" : undefined}
+        >
           <span class="onboarding-step-index">{index + 1}</span>
-          {label}
+          <span class="onboarding-step-label">{label}</span>
         </span>
       {/each}
     </div>
@@ -223,23 +236,74 @@
       {/if}
 
       {#if step === 3}
+        <h3 class="onboarding-heading">{t("download_options")}</h3>
+        <p class="onboarding-lead">{t("choose_where_and_how_fast_to_download")}</p>
+
+        <div class="onboarding-row">
+          <label for="onboarding-install-root" class="onboarding-label">
+            {t("default_install_location")}
+          </label>
+          <div class="path-with-buttons">
+            <input
+              id="onboarding-install-root"
+              type="text"
+              class="settings-text-input"
+              bind:value={settings.default_install_root}
+              placeholder="~/.local/share/dmmgp-native/games"
+            />
+            <Button variant="secondary" onclick={onBrowseInstallRoot}>
+              {t("browse")}
+            </Button>
+          </div>
+          <p class="onboarding-hint">{t("new_games_are_installed_into")}</p>
+        </div>
+
+        <div class="onboarding-row">
+          <label for="onboarding-download-speed" class="onboarding-label">
+            {t("download_speed_limit")}
+          </label>
+          <ThemedSelect
+            id="onboarding-download-speed"
+            class="onboarding-select"
+            options={[
+              { value: "0", label: t("unlimited") },
+              { value: "1024", label: "1 MB/s" },
+              { value: "2048", label: "2 MB/s" },
+              { value: "5120", label: "5 MB/s" },
+              { value: "10240", label: "10 MB/s" },
+              { value: "25600", label: "25 MB/s" },
+              { value: "51200", label: "50 MB/s" },
+            ]}
+            value={String(settings.download_speed_limit_kbps ?? 0)}
+            onChange={(value) => {
+              settings.download_speed_limit_kbps = Number(value) || 0;
+            }}
+          />
+          <p class="onboarding-hint">{t("download_speed_limit_hint")}</p>
+        </div>
+      {/if}
+
+      {#if step === 4}
         <h3 class="onboarding-heading">{t("background_and_autostart")}</h3>
         <p class="onboarding-lead">{t("keeping_the_launcher_in_the")}</p>
 
-        <label class="onboarding-check">
-          <input type="checkbox" bind:checked={settings.close_to_tray} />
-          <span>{t("keep_running_in_the_tray")}</span>
-        </label>
-        <p class="onboarding-hint">{t("quit_it_from_the_tray")}</p>
-
-        <label class="onboarding-check">
-          <input type="checkbox" bind:checked={settings.autostart_enabled} />
-          <span>{t("start_automatically_at_login")}</span>
-        </label>
-        <label class="onboarding-check">
-          <input type="checkbox" bind:checked={settings.start_hidden} />
-          <span>{t("start_in_the_tray")}</span>
-        </label>
+        <div class="onboarding-background-options">
+          <div class="onboarding-check-group">
+            <label class="onboarding-check">
+              <input type="checkbox" bind:checked={settings.close_to_tray} />
+              <span>{t("keep_running_in_the_tray")}</span>
+            </label>
+            <p class="onboarding-hint">{t("quit_it_from_the_tray")}</p>
+          </div>
+          <label class="onboarding-check">
+            <input type="checkbox" bind:checked={settings.autostart_enabled} />
+            <span>{t("start_automatically_at_login")}</span>
+          </label>
+          <label class="onboarding-check">
+            <input type="checkbox" bind:checked={settings.start_hidden} />
+            <span>{t("start_in_the_tray")}</span>
+          </label>
+        </div>
       {/if}
     </div>
 
@@ -285,7 +349,7 @@
   }
 
   .onboarding-dialog {
-    width: 520px;
+    width: 600px;
     max-width: calc(100vw - 32px);
     max-height: calc(100vh - 64px);
     display: flex;
@@ -312,10 +376,10 @@
   }
 
   .onboarding-steps {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding: 10px 16px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    padding: 10px 20px;
     background-color: var(--dmm-surface-muted);
     border-bottom: 1px solid var(--dmm-gray-border);
     font-size: 12px;
@@ -323,9 +387,42 @@
   }
 
   .onboarding-step {
+    position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    line-height: 1.35;
+    text-align: center;
+  }
+
+  .onboarding-step:not(:first-child)::before {
+    content: "";
+    position: absolute;
+    z-index: 0;
+    top: 9px;
+    left: calc(-50% + 9px);
+    right: calc(50% + 9px);
+    height: 2px;
+    border-radius: 2px;
+    background-color: var(--dmm-border-strong);
+  }
+
+  .onboarding-step.done::before,
+  .onboarding-step.active::before {
+    background-color: var(--dmm-action-bg);
+  }
+
+  .onboarding-step-label {
+    position: relative;
+    z-index: 1;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .onboarding-step.active {
@@ -337,7 +434,14 @@
     color: var(--dmm-text-muted);
   }
 
+  .onboarding-step.done .onboarding-step-index {
+    background-color: var(--dmm-border-strong);
+    color: var(--dmm-text-muted);
+  }
+
   .onboarding-step-index {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -354,24 +458,24 @@
   }
 
   .onboarding-body {
-    padding: 18px 20px;
+    padding: 20px 22px;
     overflow-y: auto;
   }
 
   .onboarding-heading {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
     font-size: 16px;
   }
 
   .onboarding-lead {
-    margin: 0 0 16px;
+    margin: 0 0 18px;
     font-size: 12px;
     line-height: 1.6;
     color: var(--dmm-text-muted);
   }
 
   .onboarding-row {
-    margin-bottom: 16px;
+    margin-bottom: 18px;
   }
 
   .onboarding-label {
@@ -495,7 +599,24 @@
   }
 
   .onboarding-check input {
-    margin-top: 2px;
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
+    margin: 2px 0 0;
+  }
+
+  .onboarding-background-options {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .onboarding-check-group .onboarding-check {
+    margin-bottom: 0;
+  }
+
+  .onboarding-check-group .onboarding-hint {
+    margin: 3px 0 0 22px;
   }
 
   .onboarding-footer {
@@ -505,6 +626,18 @@
     padding: 12px 16px;
     border-top: 1px solid var(--dmm-gray-border);
     background-color: var(--dmm-surface-muted);
+  }
+
+  @media (max-width: 560px) {
+    .onboarding-steps {
+      gap: 4px;
+      padding-right: 12px;
+      padding-left: 12px;
+    }
+
+    .onboarding-step {
+      font-size: 11px;
+    }
   }
 
 </style>

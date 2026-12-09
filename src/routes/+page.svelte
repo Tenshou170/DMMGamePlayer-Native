@@ -5001,7 +5001,7 @@
   <!-- MODAL: First-launch setup -->
   {#if showOnboarding}
     <OnboardingWizard
-      {settings}
+      bind:settings
       {runners}
       adult={isAdultMode}
       loggedIn={Boolean(userSession.access_token)}
@@ -5010,6 +5010,7 @@
       onServiceChange={selectOnboardingService}
       onLogin={startOnboardingLogin}
       onSubmitLogin={completeLogin}
+      onBrowseInstallRoot={handleBrowseDefaultInstallRoot}
       onFinish={finishOnboarding}
       onSkip={skipOnboarding}
     />
