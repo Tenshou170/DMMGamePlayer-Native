@@ -2,6 +2,7 @@
   import { api } from "#lib/api.js";
   import { locale, locales, setLocale, t, type Locale } from "#lib/i18n.svelte";
   import { modalLayer, modalZ } from "#lib/modal-stack.svelte";
+  import { notificationConfigLabel } from "#lib/notification-config-label.js";
   import type {
     DiagnosticsReport,
     HardwareInfo,
@@ -19,6 +20,10 @@
   import Icon from "./Icon.svelte";
   import PrefixTools from "./PrefixTools.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
+
+  function notificationGenreLabel(item: NotificationConfigItem): string {
+    return notificationConfigLabel(item.genre, item.label, t);
+  }
 
   let {
     settings = $bindable(),
@@ -319,7 +324,7 @@
             <ul class="notification-config-list">
               {#each notificationConfig.items.filter((item) => item.genre !== "all" && item.genre !== "mail") as item (item.genre)}
                 <li>
-                  <span>{item.label || item.genre}</span>
+                <span>{notificationGenreLabel(item)}</span>
                   {#if item.allow_type === "truefalse"}
                     <ThemedSelect
                       class="settings-select"
@@ -329,7 +334,7 @@
                       ]}
                       value={String(item.allowed)}
                       disabled={notificationConfigLoading}
-                      ariaLabel={item.label || item.genre}
+                      ariaLabel={notificationGenreLabel(item)}
                       onChange={(value) => onUpdateNotificationPreference(item, Number(value))}
                     />
                   {:else if item.allow_type === "binary" && item.message_condition === "generalAdult=binary"}
@@ -343,7 +348,7 @@
                       ]}
                       value={String(item.allowed)}
                       disabled={notificationConfigLoading}
-                      ariaLabel={item.label || item.genre}
+                      ariaLabel={notificationGenreLabel(item)}
                       onChange={(value) => onUpdateNotificationPreference(item, Number(value))}
                     />
                   {:else}
@@ -937,12 +942,16 @@
   }
 
   .notification-config-list li {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 1.25fr);
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     border-bottom: 1px solid var(--dmm-gray-border);
     padding-bottom: 5px;
+  }
+
+  .notification-config-list li > :first-child {
+    min-width: 0;
   }
 
   .device-name {

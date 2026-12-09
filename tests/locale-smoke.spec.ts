@@ -8,6 +8,8 @@ test("switches locale and translates typed and local backend errors", async ({ p
   const httpError = page.locator("#http-error");
   const maintenance = page.locator("#maintenance-error");
   const localError = page.locator("#local-error");
+  const notificationLabel = page.locator("#notification-label");
+  const unknownNotificationLabel = page.locator("#unknown-notification-label");
 
   await expect(language).toHaveValue("ja");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
@@ -15,6 +17,8 @@ test("switches locale and translates typed and local backend errors", async ({ p
   await expect(httpError).toHaveText("/v5/mygames が HTTP 503 を返しました");
   await expect(maintenance).toHaveText("DMMサービスはメンテナンス中です。しばらくしてから再試行してください。");
   await expect(localError).toHaveText("フォルダを開けませんでした: /tmp/test-game");
+  await expect(notificationLabel).toHaveText("リリース通知を受け取る");
+  await expect(unknownNotificationLabel).toHaveText("API fallback label");
 
   await language.selectOption("en");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -22,6 +26,8 @@ test("switches locale and translates typed and local backend errors", async ({ p
   await expect(httpError).toHaveText("/v5/mygames returned HTTP 503");
   await expect(maintenance).toHaveText("DMM services are currently under maintenance. Please try again later.");
   await expect(localError).toHaveText("Could not open the folder: /tmp/test-game");
+  await expect(notificationLabel).toHaveText("Game release notifications");
+  await expect(unknownNotificationLabel).toHaveText("API fallback label");
 
   await page.reload();
   await expect(language).toHaveValue("en");
@@ -29,4 +35,6 @@ test("switches locale and translates typed and local backend errors", async ({ p
   await expect(httpError).toHaveText("/v5/mygames returned HTTP 503");
   await expect(maintenance).toHaveText("DMM services are currently under maintenance. Please try again later.");
   await expect(localError).toHaveText("Could not open the folder: /tmp/test-game");
+  await expect(notificationLabel).toHaveText("Game release notifications");
+  await expect(unknownNotificationLabel).toHaveText("API fallback label");
 });

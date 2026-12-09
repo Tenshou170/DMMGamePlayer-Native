@@ -1,5 +1,6 @@
 import { formatApiError } from "../../src/lib/api";
 import { locale, locales, setLocale, t, type Locale } from "../../src/lib/i18n.svelte";
+import { notificationConfigLabel } from "../../src/lib/notification-config-label";
 
 function requiredElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -12,6 +13,8 @@ const authError = requiredElement<HTMLParagraphElement>("#auth-error");
 const httpError = requiredElement<HTMLParagraphElement>("#http-error");
 const maintenance = requiredElement<HTMLParagraphElement>("#maintenance-error");
 const localError = requiredElement<HTMLParagraphElement>("#local-error");
+const notificationLabel = requiredElement<HTMLParagraphElement>("#notification-label");
+const unknownNotificationLabel = requiredElement<HTMLParagraphElement>("#unknown-notification-label");
 
 for (const entry of locales) {
   const option = document.createElement("option");
@@ -39,6 +42,12 @@ function renderErrors() {
         vars: { detail: "/tmp/test-game" },
       },
     }),
+  );
+  notificationLabel.textContent = notificationConfigLabel("release", "API Japanese label", t);
+  unknownNotificationLabel.textContent = notificationConfigLabel(
+    "future-genre",
+    "API fallback label",
+    t,
   );
 }
 
