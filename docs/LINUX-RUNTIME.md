@@ -68,7 +68,7 @@ It starts temporary Proton test windows and uses a disposable prefix.
 
 ## Downloads and local data
 
-Downloads support progress reporting, pause/resume, cancellation, optional speed limiting, and integrity checks. The queue survives application restarts.
+Downloads support progress reporting, pause/resume, cancellation, optional speed limiting, and integrity checks. Files are still downloaded sequentially; their order balances file count against bytes transferred so progress advances more evenly. The queue survives application restarts.
 
 Application data follows XDG directories under `dmmgp-native`:
 

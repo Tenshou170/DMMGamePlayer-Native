@@ -1,6 +1,7 @@
-use crate::dmm_api::ManifestData;
+use crate::dmm_api::{ManifestData, ManifestFile};
 use futures_util::StreamExt;
 use md5::{Digest, Md5};
+use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -288,6 +289,37 @@ fn hash_file(path: &Path) -> Option<String> {
 
 pub struct Downloader;
 
+/// Interleave small files with large ones so completed-file count stays roughly aligned with
+/// byte progress, without changing the manifest's download concurrency.
+fn smooth_file_order(files: &[ManifestFile]) -> Vec<usize> {
+    let mut largest_first: VecDeque<usize> = (0..files.len()).collect();
+    largest_first
+        .make_contiguous()
+        .sort_by_key(|&index| (std::cmp::Reverse(files[index].size), index));
+
+    let total_bytes = files.iter().fold(0u128, |total, file| {
+        total.saturating_add(u128::from(file.size))
+    });
+    let file_count = files.len() as u128;
+    let mut ordered = Vec::with_capacity(files.len());
+    let mut downloaded_bytes = 0u128;
+
+    while !largest_first.is_empty() {
+        let next_file_count = ordered.len() as u128;
+        let bytes_are_behind = downloaded_bytes.saturating_mul(file_count)
+            <= next_file_count.saturating_mul(total_bytes);
+        let index = if bytes_are_behind {
+            largest_first.pop_front().expect("the list is not empty")
+        } else {
+            largest_first.pop_back().expect("the list is not empty")
+        };
+        downloaded_bytes = downloaded_bytes.saturating_add(u128::from(files[index].size));
+        ordered.push(index);
+    }
+
+    ordered
+}
+
 fn emit_progress(app: Option<&AppHandle>, event: &str, progress: DownloadProgress) {
     if let Some(app) = app {
         let _ = app.emit(event, progress);
@@ -350,7 +382,9 @@ impl Downloader {
         let start_time = Instant::now();
         let mut last_emit = Instant::now();
 
-        for (idx, file_meta) in manifest.file_list.iter().enumerate() {
+        let file_order = smooth_file_order(&manifest.file_list);
+        for (idx, file_index) in file_order.into_iter().enumerate() {
+            let file_meta = &manifest.file_list[file_index];
             // Check cancellation before each file
             if is_cancelled.load(Ordering::Relaxed) {
                 cleanup_after_cancel(&target_dir, &written, started_empty);
@@ -693,6 +727,20 @@ impl Downloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+
+    fn manifest_file(size: u64) -> ManifestFile {
+        ManifestFile {
+            path: String::new(),
+            local_path: String::new(),
+            size,
+            hash: String::new(),
+            check_hash_flg: true,
+            force_delete_flg: false,
+        }
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -702,6 +750,130 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch dir");
         dir
+    }
+
+    async fn mock_file_server(
+        body: Vec<u8>,
+    ) -> (
+        String,
+        JoinHandle<String>,
+        tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local mock server");
+        let address = listener.local_addr().expect("local server address");
+        let (request_received, request_started) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept local request");
+            let mut request = String::new();
+            {
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                while reader
+                    .read_line(&mut line)
+                    .await
+                    .expect("read local request")
+                    > 0
+                {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    request.push_str(&line);
+                    line.clear();
+                }
+            }
+            let _ = request_received.send(());
+
+            let range = request.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("range")
+                    .then(|| value.trim().to_string())
+            });
+            let (status, response_body, range_header) = if let Some(range) = range {
+                let start: usize = range
+                    .strip_prefix("bytes=")
+                    .and_then(|value| value.strip_suffix('-'))
+                    .expect("well-formed Range request")
+                    .parse()
+                    .expect("numeric Range offset");
+                (
+                    "206 Partial Content",
+                    body[start..].to_vec(),
+                    format!(
+                        "Content-Range: bytes {}-{}/{}\r\n",
+                        start,
+                        body.len() - 1,
+                        body.len()
+                    ),
+                )
+            } else {
+                ("200 OK", body, String::new())
+            };
+            let headers = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{range_header}Connection: close\r\n\r\n",
+                response_body.len()
+            );
+            stream
+                .write_all(headers.as_bytes())
+                .await
+                .expect("write local response headers");
+            stream
+                .write_all(&response_body)
+                .await
+                .expect("write local response body");
+            request
+        });
+
+        (format!("http://{address}"), server, request_started)
+    }
+
+    fn download_manifest(domain: String, data: &[u8], expected_hash: String) -> ManifestData {
+        ManifestData {
+            domain,
+            file_list: vec![ManifestFile {
+                path: "game.bin".to_string(),
+                local_path: "game.bin".to_string(),
+                size: data.len() as u64,
+                hash: expected_hash,
+                check_hash_flg: true,
+                force_delete_flg: false,
+            }],
+        }
+    }
+
+    async fn download_from_mock(
+        target: PathBuf,
+        manifest: ManifestData,
+    ) -> Result<DownloadOutcome, String> {
+        download_with_controls(
+            target,
+            manifest,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+    }
+
+    async fn download_with_controls(
+        target: PathBuf,
+        manifest: ManifestData,
+        is_paused: Arc<AtomicBool>,
+        is_cancelled: Arc<AtomicBool>,
+    ) -> Result<DownloadOutcome, String> {
+        Downloader::download_game(
+            None,
+            "test-game".to_string(),
+            "Test Game".to_string(),
+            target,
+            manifest,
+            String::new(),
+            false,
+            0,
+            is_paused,
+            is_cancelled,
+        )
+        .await
     }
 
     #[test]
@@ -740,6 +912,192 @@ mod tests {
         assert!(!part.exists(), "but its partial files are still removed");
         assert!(game.exists(), "and its folder stays");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn smooth_file_order_interleaves_small_files_with_large_ones() {
+        let files = [100, 90, 80, 1].map(manifest_file);
+
+        assert_eq!(smooth_file_order(&files), vec![0, 3, 1, 2]);
+    }
+
+    #[test]
+    fn smooth_file_order_handles_empty_and_zero_byte_manifests() {
+        assert!(smooth_file_order(&[]).is_empty());
+
+        let files = [0, 0, 0].map(manifest_file);
+        assert_eq!(smooth_file_order(&files), vec![0, 1, 2]);
+    }
+
+    #[tokio::test]
+    async fn downloads_and_verifies_a_file_from_a_local_server() {
+        let root = scratch("http-success");
+        let target = root.join("Game");
+        let data = b"verified game payload".to_vec();
+        let hash = format!("{:x}", Md5::digest(&data));
+        let (domain, server, _request_received) = mock_file_server(data.clone()).await;
+
+        let result =
+            download_from_mock(target.clone(), download_manifest(domain, &data, hash)).await;
+
+        assert!(matches!(result, Ok(DownloadOutcome::Finished)));
+        assert_eq!(
+            fs::read(target.join("game.bin")).expect("downloaded file"),
+            data
+        );
+        assert!(!part_path(&target.join("game.bin")).exists());
+        assert!(
+            server
+                .await
+                .expect("mock server completed")
+                .starts_with("GET /game.bin ")
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn resumes_a_partial_file_with_a_range_request() {
+        let root = scratch("http-resume");
+        let target = root.join("Game");
+        fs::create_dir_all(&target).expect("install directory");
+        let data = b"resumable payload".to_vec();
+        let partial_length = 7;
+        fs::write(part_path(&target.join("game.bin")), &data[..partial_length])
+            .expect("partial download");
+        let hash = format!("{:x}", Md5::digest(&data));
+        let (domain, server, _request_received) = mock_file_server(data.clone()).await;
+
+        let result =
+            download_from_mock(target.clone(), download_manifest(domain, &data, hash)).await;
+
+        assert!(matches!(result, Ok(DownloadOutcome::Finished)));
+        assert_eq!(
+            fs::read(target.join("game.bin")).expect("resumed file"),
+            data
+        );
+        assert!(
+            server
+                .await
+                .expect("mock server completed")
+                .lines()
+                .any(|line| {
+                    line.split_once(':').is_some_and(|(name, value)| {
+                        name.eq_ignore_ascii_case("range")
+                            && value.trim() == format!("bytes={partial_length}-")
+                    })
+                })
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_download_with_the_wrong_hash() {
+        let root = scratch("http-bad-hash");
+        let target = root.join("Game");
+        let data = b"untrusted payload".to_vec();
+        let (domain, server, _request_received) = mock_file_server(data.clone()).await;
+
+        let result = download_from_mock(
+            target.clone(),
+            download_manifest(domain, &data, "wrong".into()),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!target.join("game.bin").exists());
+        assert!(!part_path(&target.join("game.bin")).exists());
+        server.await.expect("mock server completed");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_download_with_the_wrong_size() {
+        let root = scratch("http-bad-size");
+        let target = root.join("Game");
+        let data = b"unexpected size".to_vec();
+        let hash = format!("{:x}", Md5::digest(&data));
+        let (domain, server, _request_received) = mock_file_server(data.clone()).await;
+        let mut manifest = download_manifest(domain, &data, hash);
+        manifest.file_list[0].size += 1;
+
+        let result = download_from_mock(target.clone(), manifest).await;
+
+        assert!(result.is_err());
+        assert!(!target.join("game.bin").exists());
+        assert!(!part_path(&target.join("game.bin")).exists());
+        server.await.expect("mock server completed");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn pause_holds_a_download_until_resumed() {
+        let root = scratch("http-pause");
+        let target = root.join("Game");
+        let data = b"paused payload".to_vec();
+        let hash = format!("{:x}", Md5::digest(&data));
+        let (domain, server, request_received) = mock_file_server(data.clone()).await;
+        let is_paused = Arc::new(AtomicBool::new(true));
+        let mut task = tokio::spawn(download_with_controls(
+            target.clone(),
+            download_manifest(domain, &data, hash),
+            is_paused.clone(),
+            Arc::new(AtomicBool::new(false)),
+        ));
+
+        request_received
+            .await
+            .expect("download request reached server");
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut task)
+                .await
+                .is_err(),
+            "paused download should remain pending"
+        );
+        is_paused.store(false, Ordering::Relaxed);
+
+        assert!(matches!(
+            task.await.expect("download task completed"),
+            Ok(DownloadOutcome::Finished)
+        ));
+        assert_eq!(
+            fs::read(target.join("game.bin")).expect("downloaded file"),
+            data
+        );
+        server.await.expect("mock server completed");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_paused_download_removes_the_fresh_install() {
+        let root = scratch("http-cancel");
+        let target = root.join("Game");
+        let data = b"cancelled payload".to_vec();
+        let hash = format!("{:x}", Md5::digest(&data));
+        let (domain, server, request_received) = mock_file_server(data.clone()).await;
+        let is_paused = Arc::new(AtomicBool::new(true));
+        let is_cancelled = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(download_with_controls(
+            target.clone(),
+            download_manifest(domain, &data, hash),
+            is_paused,
+            is_cancelled.clone(),
+        ));
+
+        request_received
+            .await
+            .expect("download request reached server");
+        is_cancelled.store(true, Ordering::Relaxed);
+
+        assert!(matches!(
+            task.await.expect("download task completed"),
+            Ok(DownloadOutcome::Cancelled)
+        ));
+        assert!(
+            !target.exists(),
+            "cancelling a fresh download removes its partial install"
+        );
+        server.await.expect("mock server completed");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
