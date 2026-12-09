@@ -3799,6 +3799,26 @@
     }
   }
 
+  async function toggleBrowserGamePin(game: BrowserGame) {
+    if (!game.game_type) {
+      void showAppAlert(
+        t("couldn_t_update_pin", { error: t("browser_game_type_unavailable") }),
+      );
+      return;
+    }
+
+    const isFavorite = !game.is_favorite;
+    try {
+      await api.setGameFavorite(game.product_id, game.game_type, isFavorite);
+      browserGames = browserGames.map((entry) =>
+        entry.product_id === game.product_id ? { ...entry, is_favorite: isFavorite } : entry,
+      );
+      setStatus(t(isFavorite ? "game_pinned" : "game_unpinned"));
+    } catch (error) {
+      void showAppAlert(t("couldn_t_update_pin", { error: formatApiError(error) }));
+    }
+  }
+
   /** Hide an owned title from マイゲーム without deleting it. */
   async function hideGameFromMyGames(game: GameItem) {
     if (!(await showAppConfirm(t("hide_in_my_games", { title: game.title })))) return;
@@ -4539,6 +4559,7 @@
         {libraryCounts}
         {filteredGames}
         {browserGames}
+        onToggleBrowserGamePin={(game) => void toggleBrowserGamePin(game)}
         {installedSet}
         {updateSet}
         {updateInfos}

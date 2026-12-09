@@ -1,4 +1,4 @@
-import type { GameCustomConfig, GameItem } from "#lib/types.js";
+import type { BrowserGame, GameCustomConfig, GameItem } from "#lib/types.js";
 import type { Locale } from "#lib/i18n.svelte";
 
 export type LibraryFloor = "all" | "general" | "adult";
@@ -15,6 +15,50 @@ export function countDownloadGames(games: GameItem[]) {
     else general += 1;
   }
   return { all: general + adult, general, adult };
+}
+
+export function countBrowserGames(games: BrowserGame[]) {
+  let general = 0;
+  let adult = 0;
+  for (const game of games) {
+    if (game.is_adult) adult += 1;
+    else general += 1;
+  }
+  return { all: general + adult, general, adult };
+}
+
+export function filterBrowserGames(options: {
+  games: BrowserGame[];
+  floor: LibraryFloor;
+  search: string;
+  favoriteOnly: boolean;
+  sort: LibrarySort;
+  locale: Locale;
+  gameConfigs: Record<string, GameCustomConfig>;
+}): BrowserGame[] {
+  const search = options.search.trim().toLowerCase();
+  const list = options.games.filter((game) => {
+    if (options.floor === "general" && game.is_adult) return false;
+    if (options.floor === "adult" && !game.is_adult) return false;
+    if (options.favoriteOnly && !game.is_favorite) return false;
+    return (
+      search === "" ||
+      game.title.toLowerCase().includes(search) ||
+      game.product_id.toLowerCase().includes(search)
+    );
+  });
+
+  if (options.sort === "title") {
+    return [...list].sort((a, b) => a.title.localeCompare(b.title, options.locale));
+  }
+  if (options.sort === "playtime") {
+    return [...list].sort(
+      (a, b) =>
+        (options.gameConfigs[b.product_id]?.playtime_seconds ?? 0) -
+        (options.gameConfigs[a.product_id]?.playtime_seconds ?? 0),
+    );
+  }
+  return [...list].sort((a, b) => (b.last_played || "").localeCompare(a.last_played || ""));
 }
 
 export function filterLibraryGames(options: {

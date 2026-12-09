@@ -1,7 +1,14 @@
 <script lang="ts">
   import { playedLabel, rankGaugePercent } from "#lib/gameMeta.js";
   import { locale, t } from "#lib/i18n.svelte";
-  import type { LibraryFloor, LibraryFormat, LibraryInstallState, LibrarySort } from "#lib/library.js";
+  import {
+    countBrowserGames,
+    filterBrowserGames,
+    type LibraryFloor,
+    type LibraryFormat,
+    type LibraryInstallState,
+    type LibrarySort,
+  } from "#lib/library.js";
   import type {
     BrowserGame,
     GameCustomConfig,
@@ -57,6 +64,7 @@
     onOpenExternalUrl,
     onUpdateAllGames,
     onLaunchBrowserGame,
+    onToggleBrowserGamePin,
     onTriggerLaunch,
     onOpenDownloadModal,
     onOpenContextMenu,
@@ -89,6 +97,7 @@
     onOpenExternalUrl: (url: string | null) => void;
     onUpdateAllGames: () => void;
     onLaunchBrowserGame: (bg: BrowserGame) => void;
+    onToggleBrowserGamePin: (bg: BrowserGame) => void;
     onTriggerLaunch: (game: GameItem) => void;
     onOpenDownloadModal: (game: GameItem) => void;
     onOpenContextMenu: (game: GameItem, x: number, y: number) => void;
@@ -97,13 +106,21 @@
   } = $props();
 
   let filteredBrowserGames = $derived(
-    browserGames.filter((bg) => {
-      if (libraryFloor === "general" && bg.is_adult) return false;
-      if (libraryFloor === "adult" && !bg.is_adult) return false;
-      const q = searchQuery.trim().toLowerCase();
-      if (q && !bg.title.toLowerCase().includes(q)) return false;
-      return true;
-    })
+    filterBrowserGames({
+      games: browserGames,
+      floor: libraryFloor,
+      search: searchQuery,
+      favoriteOnly: filterFavoriteOnly,
+      sort: librarySort,
+      locale: locale(),
+      gameConfigs: gameConfigMap,
+    }),
+  );
+  let visibleLibraryCounts = $derived(
+    libraryFormat === "browser" ? countBrowserGames(browserGames) : libraryCounts,
+  );
+  let visibleGamesCount = $derived(
+    libraryFormat === "browser" ? filteredBrowserGames.length : filteredGames.length,
   );
 </script>
 
@@ -124,7 +141,7 @@
           onclick={() => (libraryFloor = "all")}
         >
           {t("all")}
-          <span class="floor-filter-count">{libraryCounts.all}</span>
+          <span class="floor-filter-count">{visibleLibraryCounts.all}</span>
         </Button>
       </div>
       <div class="floor-filter-btn-wrap">
@@ -136,7 +153,7 @@
           onclick={() => (libraryFloor = "general")}
         >
           {t("general")}
-          <span class="floor-filter-count">{libraryCounts.general}</span>
+          <span class="floor-filter-count">{visibleLibraryCounts.general}</span>
         </Button>
       </div>
       <div class="floor-filter-btn-wrap">
@@ -148,7 +165,7 @@
           onclick={() => (libraryFloor = "adult")}
         >
           R18
-          <span class="floor-filter-count">{libraryCounts.adult}</span>
+          <span class="floor-filter-count">{visibleLibraryCounts.adult}</span>
         </Button>
       </div>
     </div>
@@ -195,25 +212,29 @@
     </div>
 
     <!-- Install state: all / installed / owned but not installed -->
-    <div class="sidebar-dropdown-group">
-      <ThemedSelect
-        class="dmm-select"
-        options={[
-          { value: "all", label: t("all") },
-          { value: "installed", label: t("installed") },
-          { value: "uninstalled", label: t("not_installed") },
-        ]}
-        bind:value={libraryInstallState}
-        ariaLabel={t("status")}
-      />
-    </div>
+    {#if libraryFormat === "downloads"}
+      <div class="sidebar-dropdown-group">
+        <ThemedSelect
+          class="dmm-select"
+          options={[
+            { value: "all", label: t("all") },
+            { value: "installed", label: t("installed") },
+            { value: "uninstalled", label: t("not_installed") },
+          ]}
+          bind:value={libraryInstallState}
+          ariaLabel={t("status")}
+        />
+      </div>
+    {/if}
 
     <!-- Checkboxes -->
     <div class="sidebar-checkboxes-list">
-      <label class="dmm-checkbox-lbl">
-        <input type="checkbox" bind:checked={filterUpdateOnly} />
-        <span>{t("update_available")}</span>
-      </label>
+      {#if libraryFormat === "downloads"}
+        <label class="dmm-checkbox-lbl">
+          <input type="checkbox" bind:checked={filterUpdateOnly} />
+          <span>{t("update_available")}</span>
+        </label>
+      {/if}
       <label class="dmm-checkbox-lbl">
         <input type="checkbox" bind:checked={filterFavoriteOnly} />
         <span>{t("favorites_only")}</span>
@@ -326,7 +347,7 @@
           ariaLabel={t("sort_options")}
         />
         <span class="games-count-label">
-          {libraryFormat === "browser" ? browserGames.length : filteredGames.length}{t("titles_2")}
+          {visibleGamesCount}{t(visibleGamesCount === 1 ? "one_title" : "titles_2")}
         </span>
       </div>
 
@@ -392,6 +413,9 @@
                   alt={bg.title}
                   loading="lazy"
                 />
+                {#if bg.is_adult}
+                  <span class="card-badge-chip card-badge-chip--adult">R18</span>
+                {/if}
                 <div class="card-cover-hover-overlay">
                   <Button
                     variant="primary"
@@ -407,7 +431,35 @@
                 </div>
               </div>
               <div class="card-content-box">
-                <span class="game-card-title" title={bg.title}>{bg.title}</span>
+                <div class="title-and-menu">
+                  <span class="game-card-title" title={bg.title}>{bg.title}</span>
+                  <button
+                    type="button"
+                    class="card-dots-btn browser-pin-btn"
+                    title={t(
+                      bg.game_type
+                        ? bg.is_favorite
+                          ? "unpin_from_top"
+                          : "pin_to_top"
+                        : "browser_game_type_unavailable",
+                    )}
+                    aria-label={t(
+                      bg.game_type
+                        ? bg.is_favorite
+                          ? "unpin_from_top"
+                          : "pin_to_top"
+                        : "browser_game_type_unavailable",
+                    )}
+                    aria-pressed={bg.is_favorite}
+                    disabled={!bg.game_type}
+                    onclick={(event) => {
+                      event.stopPropagation();
+                      onToggleBrowserGamePin(bg);
+                    }}
+                  >
+                    <Icon name="pin" size={14} />
+                  </button>
+                </div>
                 <div class="card-subtitle-line">
                   {playedLabel(bg, locale()) || t("browser_games")}
                   {#if (gameConfigMap[bg.product_id]?.playtime_seconds ?? 0) >= 60}
@@ -933,6 +985,15 @@
 
   .card-dots-btn:hover {
     color: var(--dmm-text-main);
+  }
+
+  .browser-pin-btn[aria-pressed="true"] {
+    color: var(--dmm-action-bg);
+  }
+
+  .browser-pin-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .empty-library-msg {
