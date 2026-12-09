@@ -503,6 +503,13 @@
                 </span>
               </div>
             </div>
+            {#if diagnostics.linux.vulkan === "unavailable"}
+              <p class="form-hint" role="note">{t("vulkan_unavailable_advice")}</p>
+            {:else if diagnostics.linux.vulkan === "tool_missing"}
+              <p class="form-hint" role="note">{t("vulkan_tool_missing_advice")}</p>
+            {:else if diagnostics.linux.vulkan === "timed_out" || diagnostics.linux.vulkan === "probe_failed"}
+              <p class="form-hint" role="note">{t("vulkan_probe_failed_advice")}</p>
+            {/if}
           {:else}
             <p class="form-hint">{t("could_not_read_the_diagnostics")}</p>
           {/if}

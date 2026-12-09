@@ -106,7 +106,15 @@
     <div class="download-bar-center">
       <!-- A waiting row has nothing to show yet: an empty track read as a stuck 0 %. -->
       {#if !task.queued}
-        <div class="download-progress-track">
+        <div
+          class="download-progress-track"
+          role="progressbar"
+          aria-label={t("download_progress_for", { title: task.title })}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(task.percentage)}
+          aria-valuetext={`${Math.round(task.percentage)}%`}
+        >
           <div
             class="download-progress-fill"
             class:paused={task.is_paused}
@@ -266,7 +274,17 @@
         </div>
 
         <div class="download-bar-center">
-          <div class="download-progress-track">
+          <div
+            class="download-progress-track"
+            role="progressbar"
+            aria-label={t("download_progress_for", { title: primaryTask.title })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(primaryTask.percentage)}
+            aria-valuetext={
+              primaryTask.queued ? t("waiting") : `${Math.round(primaryTask.percentage)}%`
+            }
+          >
             <div
               class="download-progress-fill"
               class:paused={primaryTask.is_paused}

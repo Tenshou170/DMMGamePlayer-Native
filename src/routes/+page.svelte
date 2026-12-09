@@ -749,6 +749,8 @@
   let downloadQueueWriteQueue: Promise<void> = Promise.resolve();
   /** Flips once startup has read the saved queue, so nothing overwrites it before replay. */
   let downloadQueueReady = $state<boolean>(false);
+  let downloadQueueEventsReady = false;
+  let downloadQueueRestoreInProgress = false;
   $effect(() => {
     if (!downloadQueueReady) return;
     const entries: SavedDownload[] = [];
@@ -1150,6 +1152,8 @@
       runners = scannedRunners;
       settings = loadedSettings;
       settingsLoaded = true;
+      // Start the first visible shelf before waiting for runner probes and account preferences.
+      void loadStoreContent();
       // The autostart entry lives in the OS, so trust it over the stored flag.
       const [loadedUmuStatus, loadedD3dStatus, autostartEnabled] = await Promise.all([
         api.getUmuStatus().catch(() => null),
@@ -1189,7 +1193,6 @@
 
       // 4. Load every surface independently. Awaiting them in sequence made the
       // catalogue sit empty until the slowest shelf answered (or a manual reset).
-      void loadStoreContent();
       void loadSubscriptionContent();
       void loadMissionContent();
       void loadUpdateInfos();
@@ -1287,37 +1290,13 @@
           queued: true,
         });
       });
+      downloadQueueEventsReady = true;
 
       // Installs the user had queued or running when the app last closed: resume them in their
       // original order while keeping the on-disk queue until the next state is saved.
       if (userSession.access_token) {
         await gamesLoadRequest;
-        const pending = await api.loadDownloadQueue().catch((error) => {
-          console.error("Could not load the download queue:", error);
-          setStatus(t("could_not_load_download_queue"), 8000);
-          return [];
-        });
-        downloadQueueReady = true;
-        if (pending.length > 0) {
-          setStatus(
-            t("resuming_unfinished_download_s", { count: pending.length }),
-            8000
-          );
-          for (const saved of pending) {
-            void runDownload(
-              { product_id: saved.product_id, title: saved.title },
-              {
-                gameType: saved.game_type,
-                installPathOverride: saved.install_path_override,
-                createShortcut: saved.create_shortcut,
-                addToMenu: saved.add_to_menu,
-                // Deliberately not restored: starting a game by itself on app launch would be
-                // a surprise, so a resumed install stops at 完了.
-                launchAfter: false,
-              }
-            );
-          }
-        }
+        await restoreDownloadQueue();
       }
 
       // Listen for URI schemes from browser / external deep links
@@ -1931,6 +1910,7 @@
   }
 
   async function loadStoreContent(targetAdult: boolean = isAdultMode) {
+    const startedAt = performance.now();
     try {
       if (isAdultMode === targetAdult) {
         newReleases =
@@ -2033,6 +2013,11 @@
         if (cachedRanking) paidRanking = cachedRanking.value;
       }
       if (isAdultMode === targetAdult && cachedReleases) markStale(t("new"), cachedReleases.at);
+    } finally {
+      console.debug("Store content load finished", {
+        adultMode: targetAdult,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
     }
   }
 
@@ -2741,6 +2726,7 @@
       // The session may now belong to a different account than the cached shelves.
       resetAccountScopedView();
       await loadGames();
+      await restoreDownloadQueue();
       await loadStoreContent();
       return true;
     } catch (e) {
@@ -3287,6 +3273,71 @@
       if (downloadTasks.some((task) => task.product_id === game.product_id && task.failed)) return;
       void showAppAlert(t("download_error", { error: formatApiError(e) }));
       dismissStatusToast();
+    }
+  }
+
+  async function restoreDownloadQueue() {
+    if (
+      !downloadQueueEventsReady ||
+      downloadQueueReady ||
+      downloadQueueRestoreInProgress ||
+      !userSession.access_token
+    ) {
+      return;
+    }
+
+    downloadQueueRestoreInProgress = true;
+    try {
+      const pending = await api.loadDownloadQueue();
+      for (const saved of pending) {
+        downloadTaskOptions[saved.product_id] = {
+          gameType: saved.game_type,
+          installPathOverride: saved.install_path_override,
+          createShortcut: saved.create_shortcut,
+          addToMenu: saved.add_to_menu,
+          launchAfter: false,
+        };
+        if (downloadTasks.some((task) => task.product_id === saved.product_id)) continue;
+        downloadTasks.push({
+          product_id: saved.product_id,
+          title: saved.title,
+          current_file: "",
+          current_file_index: 0,
+          total_files: 0,
+          downloaded_bytes: 0,
+          total_bytes: 0,
+          percentage: 0,
+          speed_mbps: 0,
+          is_paused: false,
+          is_finished: false,
+          error: null,
+          status: "downloading",
+          queued: true,
+        });
+      }
+      downloadQueueReady = true;
+      if (pending.length === 0) return;
+
+      setStatus(t("resuming_unfinished_download_s", { count: pending.length }), 8000);
+      for (const saved of pending) {
+        void runDownload(
+          { product_id: saved.product_id, title: saved.title },
+          {
+            gameType: saved.game_type,
+            installPathOverride: saved.install_path_override,
+            createShortcut: saved.create_shortcut,
+            addToMenu: saved.add_to_menu,
+            // Never launch a game automatically as a side effect of restoring its install.
+            launchAfter: false,
+          }
+        );
+      }
+    } catch (error) {
+      // Leave the saved queue untouched so a transient read failure cannot erase recovery data.
+      console.error("Could not load the download queue:", error);
+      setStatus(t("could_not_load_download_queue"), 8000);
+    } finally {
+      downloadQueueRestoreInProgress = false;
     }
   }
 
