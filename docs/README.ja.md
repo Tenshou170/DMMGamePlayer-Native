@@ -57,7 +57,7 @@
 
 ### ビルド済みパッケージのダウンロード
 
-ビルド済みパッケージ（`.AppImage`、`.deb`、`.rpm`、`.tar.gz` アーカイブ）は [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) ページから入手できます。
+ビルド済みパッケージ（`.deb`、`.rpm`、`.tar.gz` アーカイブ）は [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) ページから入手できます。
 
 ディストリビューションごとの実行時依存関係やインストール手順については [ディストリビューション＆パッケージングガイド](DISTROS.ja.md) を参照してください。
 

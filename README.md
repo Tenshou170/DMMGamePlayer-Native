@@ -57,7 +57,7 @@ A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**
 
 ### Download Prebuilt Packages
 
-Prebuilt packages (`.AppImage`, `.deb`, `.rpm`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page.
+Prebuilt packages (`.deb`, `.rpm`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page.
 
 See [Distro & Packaging Guide](docs/DISTROS.md) for distribution-specific runtime dependencies and installation notes.
 
