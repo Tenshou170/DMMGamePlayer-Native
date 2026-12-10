@@ -65,6 +65,7 @@ export interface NotificationConfigItem {
 
 export interface NotificationConfig {
   items: NotificationConfigItem[];
+  has_user_settings: boolean;
 }
 
 

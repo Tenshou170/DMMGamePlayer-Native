@@ -66,6 +66,13 @@ export interface HomeGameItem {
   qr_code_url?: string | null;
 }
 
+export interface RecentlyCheckedGame {
+  product_id: string;
+  title: string;
+  image_url: string | null;
+  is_adult: boolean;
+}
+
 
 export interface StoreAnnounceItem {
   title: string;

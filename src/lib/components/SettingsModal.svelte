@@ -63,6 +63,7 @@
     onSendDeviceAuthCode,
     onRegisterDevice,
     onSetDeviceAuthAll,
+    onSetAccountPlayerPreference,
     onOpenExternalUrl,
     onBrowseGlobalWinePrefix,
     onBrowseDefaultInstallRoot,
@@ -109,6 +110,10 @@
     onSendDeviceAuthCode: () => void;
     onRegisterDevice: () => void;
     onSetDeviceAuthAll: (enabled: boolean) => void;
+    onSetAccountPlayerPreference: (
+      preference: "background" | "minimize",
+      enabled: boolean
+    ) => void;
     onOpenExternalUrl: (url: string) => void;
     onBrowseGlobalWinePrefix: () => void;
     onBrowseDefaultInstallRoot: () => void;
@@ -204,9 +209,9 @@
               id="theme-select"
               class="settings-select"
               options={[
+                { value: "system", label: t("theme_system") },
                 { value: "light", label: t("theme_light") },
                 { value: "dark", label: t("theme_dark") },
-                { value: "system", label: t("theme_system") },
               ]}
               bind:value={settings.theme}
             />
@@ -276,6 +281,11 @@
             {t("hides_this_window_once_a")}
           </p>
           <label class="settings-check">
+            <input type="checkbox" bind:checked={settings.hide_launch_advertisements} />
+            <span>{t("hide_launch_advertisements")}</span>
+          </label>
+          <p class="form-hint">{t("hide_launch_advertisements_hint")}</p>
+          <label class="settings-check">
             <input type="checkbox" bind:checked={settings.close_to_tray} />
             <span>{t("keep_running_in_the_tray")}</span>
           </label>
@@ -321,11 +331,28 @@
           {:else if notificationConfigError}
             <p class="settings-error">{notificationConfigError}</p>
           {:else if notificationConfig}
+            {#if !notificationConfig.has_user_settings}
+              <p class="form-hint" role="status">{t("notification_first_time_opt_in")}</p>
+            {/if}
             <ul class="notification-config-list">
               {#each notificationConfig.items.filter((item) => item.genre !== "all" && item.genre !== "mail") as item (item.genre)}
                 <li>
                 <span>{notificationGenreLabel(item)}</span>
-                  {#if item.allow_type === "truefalse"}
+                  {#if item.filter_type === "history"}
+                    <ThemedSelect
+                      class="settings-select"
+                      options={[
+                        { value: "0", label: t("disabled") },
+                        { value: "1", label: t("notification_general_only") },
+                        { value: "2", label: t("notification_adult_only") },
+                        { value: "3", label: t("notification_general_and_adult") },
+                      ]}
+                      value={String(item.allowed)}
+                      disabled={notificationConfigLoading}
+                      ariaLabel={notificationGenreLabel(item)}
+                      onChange={(value) => onUpdateNotificationPreference(item, Number(value))}
+                    />
+                  {:else if item.allow_type === "truefalse"}
                     <ThemedSelect
                       class="settings-select"
                       options={[
@@ -650,6 +677,27 @@
             {t("this_client_sends_the_same")} <code>win</code>
             {t("device_information_manage_and_remove")}
           </p>
+          <label class="settings-status-row">
+            <span>{t("allow_background_process")}</span>
+            <input
+              type="checkbox"
+              checked={userSession.is_allow_background_process ?? false}
+              disabled={deviceAuthBusy || !userSession.access_token}
+              onchange={(event) =>
+                onSetAccountPlayerPreference("background", event.currentTarget.checked)}
+            />
+          </label>
+          <label class="settings-status-row">
+            <span>{t("allow_minimize_on_launch")}</span>
+            <input
+              type="checkbox"
+              checked={userSession.is_allow_minimize_on_launch ?? false}
+              disabled={deviceAuthBusy || !userSession.access_token}
+              onchange={(event) =>
+                onSetAccountPlayerPreference("minimize", event.currentTarget.checked)}
+            />
+          </label>
+          <p class="form-hint">{t("account_player_settings_hint")}</p>
           <Button
             variant="flat"
             onclick={() => onOpenExternalUrl("https://personal.games.dmm.com/")}

@@ -5,7 +5,7 @@ const API_BASE: &str = "https://apidgp-gameplayer.games.dmm.com";
 /// `service_token` JWT from /v5/userinfo passed as `token` in the body.
 const WS_API_BASE: &str = "https://api-wsdgp.games.dmm.com";
 const DEFAULT_CLIENT_VERSION: &str = "5.5.29";
-/// Electron/Chromium versions used in the official client-compatible User-Agent.
+/// The official client includes its Electron runtime version in the API User-Agent.
 const CLIENT_ELECTRON_VERSION: &str = "45.3.3";
 
 pub mod types;

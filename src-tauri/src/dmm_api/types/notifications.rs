@@ -27,4 +27,5 @@ pub struct NotificationConfigItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationConfig {
     pub items: Vec<NotificationConfigItem>,
+    pub has_user_settings: bool,
 }

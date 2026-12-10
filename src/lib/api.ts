@@ -220,6 +220,16 @@ export const api = {
     invoke<void>("update_device_authentication_setting", { enabled }),
   updateStoreStartToAdult: (enabled: boolean) =>
     invoke<void>("update_store_start_to_adult", { enabled }),
+  updateAllowMinimizeOnLaunch: (enabled: boolean) =>
+    invoke<void>("update_allow_minimize_on_launch", { enabled }),
+  updateAllowBackgroundProcess: (enabled: boolean) =>
+    invoke<void>("update_allow_background_process", { enabled }),
+  getLibraryViewPreferences: (accountId: string) =>
+    invoke<import("./types").LibraryViewPreferences>("get_library_view_preferences", { accountId }),
+  saveLibraryViewPreferences: (
+    accountId: string,
+    preferences: import("./types").LibraryViewPreferences,
+  ) => invoke<void>("save_library_view_preferences", { accountId, preferences }),
   getMissionProgressions: (isAdult: boolean) =>
     invoke<import("./types").MissionProgressions>("get_mission_progressions", { isAdult }),
   getStartupInfo: () => invoke<import("./types").StartupInfo>("get_startup_info"),

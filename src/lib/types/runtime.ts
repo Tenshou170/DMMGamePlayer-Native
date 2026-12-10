@@ -119,6 +119,17 @@ export interface RunnerSettings {
   theme?: "light" | "dark" | "system";
   /** Download speed limit in KiB/s (`0` or omitted = unlimited). */
   download_speed_limit_kbps?: number;
+  /** Hide launch-popup promotional notices locally. */
+  hide_launch_advertisements?: boolean;
+}
+
+export interface LibraryViewPreferences {
+  floor: "all" | "general" | "adult";
+  format: "downloads" | "browser";
+  install_state: "all" | "installed" | "uninstalled";
+  update_only: boolean;
+  favorite_only: boolean;
+  sort: "recent" | "title" | "playtime";
 }
 
 

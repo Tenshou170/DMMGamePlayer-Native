@@ -1,5 +1,11 @@
 use super::*;
 
+fn parse_has_user_notification_settings(response: &serde_json::Value) -> Result<bool, String> {
+    response["exists"]
+        .as_bool()
+        .ok_or_else(|| "could_not_parse_notification_settings_response".to_string())
+}
+
 impl DmmClient {
     /// Notifications from the WebSocket-service host (HTTP fallback).
     /// Requires `service_token`; fetches userinfo first when it is missing.
@@ -21,7 +27,7 @@ impl DmmClient {
             .header("Client-version", &self.version)
             .header("User-Agent", &self.user_agent)
             .header("Cookie", "age_check_done=1")
-            .json(&serde_json::json!({ "token": token }))
+            .json(&serde_json::json!({ "token": token.clone() }))
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -83,6 +89,29 @@ impl DmmClient {
             .clone()
             .ok_or("no_service_token")?;
 
+        let exists_response = self
+            .http
+            .post(format!("{}/getUserWSGenreConfigExists", WS_API_BASE))
+            .header("Client-App", "DMMGamePlayer5")
+            .header("Client-version", &self.version)
+            .header("User-Agent", &self.user_agent)
+            .header("Cookie", "age_check_done=1")
+            .json(&serde_json::json!({ "token": token.clone() }))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if !exists_response.status().is_success() {
+            return Err(local_error(
+                "couldn_t_load_notification_settings_http",
+                &[("status", exists_response.status().as_u16().to_string())],
+            ));
+        }
+        let exists_response: serde_json::Value = exists_response
+            .json()
+            .await
+            .map_err(|error| error.to_string())?;
+        let has_user_settings = parse_has_user_notification_settings(&exists_response)?;
+
         let url = format!("{}/getUserWSGenreConfig", WS_API_BASE);
         let resp = self
             .http
@@ -133,7 +162,10 @@ impl DmmClient {
             })
             .collect::<Result<Vec<_>, String>>()?;
 
-        Ok(NotificationConfig { items })
+        Ok(NotificationConfig {
+            items,
+            has_user_settings,
+        })
     }
 
     /// Update one notification genre using the official
@@ -368,6 +400,17 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
     };
+
+    #[test]
+    fn notification_setting_existence_requires_the_official_boolean_field() {
+        assert!(
+            parse_has_user_notification_settings(&serde_json::json!({ "exists": true })).unwrap()
+        );
+        assert!(
+            !parse_has_user_notification_settings(&serde_json::json!({ "exists": false })).unwrap()
+        );
+        assert!(parse_has_user_notification_settings(&serde_json::json!({})).is_err());
+    }
 
     async fn read_http_request(stream: &mut TcpStream) -> String {
         let mut request = Vec::new();

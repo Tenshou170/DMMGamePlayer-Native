@@ -19,6 +19,7 @@
   import Button from "#lib/components/Button.svelte";
   import MyPageView from "#lib/components/MyPageView.svelte";
   import AppDialogModal from "#lib/components/AppDialogModal.svelte";
+  import AboutModal from "#lib/components/AboutModal.svelte";
   import AppContextMenu, {
     type ContextMenuItem,
     type ContextMenuState,
@@ -88,6 +89,7 @@
     NotificationItem,
     NotificationConfig,
     ParsedDmmUri,
+    RecentlyCheckedGame,
     RotationBanner,
     RunnerInfo,
     RunnerSettings,
@@ -200,13 +202,9 @@
   let staleNotice = $state<{ label: string; at: number } | null>(null);
   let newItemsFloor = $state<"free" | "paid">("paid");
 
-  // 最近チェックしたゲーム: my-games ordered by last launch.
-  let recentGames = $derived(
-    [...games]
-      .filter((g) => !!g.last_played)
-      .sort((a, b) => (b.last_played ?? "").localeCompare(a.last_played ?? ""))
-      .slice(0, 3)
-  );
+  const RECENTLY_CHECKED_STORAGE_KEY = "dmmgp-native-recently-checked";
+  let recentlyCheckedByScope = $state<Record<string, RecentlyCheckedGame[]>>({});
+  let recentGames = $derived(recentlyCheckedByScope[recentlyCheckedScope(isAdultMode)] ?? []);
   let subscriptionBanners = $state<RotationBanner[]>([]);
   let subscriptionPicks = $state<HomeGameItem[]>([]);
   let subscriptionRecent = $state<HomeGameItem[]>([]);
@@ -321,8 +319,121 @@
   });
 
   function openDetail(item: HomeGameItem) {
+    recordRecentlyCheckedGame(item);
     showDetailGame = item;
   }
+
+  function recentlyCheckedScope(targetAdult: boolean) {
+    return `${encodeURIComponent(userSession.user_id ?? "guest")}:${
+      targetAdult ? "adult" : "general"
+    }`;
+  }
+
+  function isRecentlyCheckedGame(value: unknown): value is RecentlyCheckedGame {
+    if (!value || typeof value !== "object") return false;
+    const item = value as Record<string, unknown>;
+    return (
+      typeof item.product_id === "string" &&
+      typeof item.title === "string" &&
+      (typeof item.image_url === "string" || item.image_url === null) &&
+      typeof item.is_adult === "boolean"
+    );
+  }
+
+  function loadRecentlyCheckedGames(targetAdult = isAdultMode) {
+    if (typeof localStorage === "undefined") return;
+    const scope = recentlyCheckedScope(targetAdult);
+    try {
+      const raw = localStorage.getItem(`${RECENTLY_CHECKED_STORAGE_KEY}:${scope}`);
+      const stored: unknown = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(stored)) throw new Error("Recently checked data is not a list");
+      recentlyCheckedByScope[scope] = stored.filter(isRecentlyCheckedGame).slice(0, 7);
+    } catch (error) {
+      console.error("Could not load recently checked games:", error);
+      setStatus(t("could_not_load_recent_games"), 8000);
+      recentlyCheckedByScope[scope] = [];
+    }
+  }
+
+  function recordRecentlyCheckedGame(item: HomeGameItem) {
+    if (typeof localStorage === "undefined") return;
+    const scope = recentlyCheckedScope(item.is_adult);
+    const checked: RecentlyCheckedGame = {
+      product_id: item.product_id,
+      title: item.title,
+      image_url: item.image_url,
+      is_adult: item.is_adult,
+    };
+    const existing = recentlyCheckedByScope[scope] ?? [];
+    const next = [
+      checked,
+      ...existing.filter((game) => game.product_id !== item.product_id),
+    ].slice(0, 7);
+    recentlyCheckedByScope[scope] = next;
+    try {
+      localStorage.setItem(`${RECENTLY_CHECKED_STORAGE_KEY}:${scope}`, JSON.stringify(next));
+    } catch (error) {
+      console.error("Could not save recently checked games:", error);
+      setStatus(t("could_not_save_recent_games"), 8000);
+    }
+  }
+
+  async function loadLibraryViewPreferences() {
+    const accountId = userSession.user_id ?? "guest";
+    libraryPreferencesLoaded = false;
+    libraryFloor = "all";
+    libraryFormat = "downloads";
+    libraryInstallState = "all";
+    filterUpdateOnly = false;
+    filterFavoriteOnly = false;
+    librarySort = "recent";
+    try {
+      const preferences = await api.getLibraryViewPreferences(accountId);
+      if (accountId !== (userSession.user_id ?? "guest")) return;
+      libraryFloor = preferences.floor;
+      libraryFormat = preferences.format;
+      libraryInstallState = preferences.install_state;
+      filterUpdateOnly = preferences.update_only;
+      filterFavoriteOnly = preferences.favorite_only;
+      librarySort = preferences.sort;
+      libraryPreferencesSaveFailed = false;
+      libraryPreferencesLoaded = true;
+    } catch (error) {
+      console.error("Could not load library view preferences:", error);
+      if (accountId === (userSession.user_id ?? "guest")) {
+        setStatus(t("could_not_load_library_preferences", { error: formatApiError(error) }), 8000);
+      }
+    }
+  }
+
+  $effect(() => {
+    if (!libraryPreferencesLoaded) return;
+    const accountId = userSession.user_id ?? "guest";
+    const preferences = {
+      floor: libraryFloor,
+      format: libraryFormat,
+      install_state: libraryInstallState,
+      update_only: filterUpdateOnly,
+      favorite_only: filterFavoriteOnly,
+      sort: librarySort,
+    };
+    if (libraryPreferencesSaveTimer) clearTimeout(libraryPreferencesSaveTimer);
+    libraryPreferencesSaveTimer = setTimeout(() => {
+      libraryPreferencesSaveTimer = null;
+      libraryPreferencesWriteQueue = libraryPreferencesWriteQueue.then(async () => {
+        try {
+          await api.saveLibraryViewPreferences(accountId, preferences);
+          libraryPreferencesSaveFailed = false;
+        } catch (error) {
+          console.error("Could not save library view preferences:", error);
+          if (!libraryPreferencesSaveFailed) {
+            setStatus(t("could_not_save_library_preferences"), 8000);
+            libraryPreferencesSaveFailed = true;
+          }
+        }
+      });
+    }, 350);
+  });
 
   async function preRegisterGame(item: HomeGameItem): Promise<void> {
     if (preRegistrationBusyId) return;
@@ -330,7 +441,6 @@
       await openLoginDialog();
       return;
     }
-
     preRegistrationBusyId = item.product_id;
     try {
       await api.preRegisterGame(item.product_id, item.is_adult);
@@ -593,6 +703,10 @@
   let filterUpdateOnly = $state<boolean>(false);
   let filterFavoriteOnly = $state<boolean>(false);
   let librarySort = $state<LibrarySort>("recent");
+  let libraryPreferencesLoaded = $state(false);
+  let libraryPreferencesSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let libraryPreferencesWriteQueue: Promise<void> = Promise.resolve();
+  let libraryPreferencesSaveFailed = false;
   let gameVerifyBusy = $state<boolean>(false);
   let gameVerifyResult = $state<VerifyResult | null>(null);
   let gameVerifyError = $state<string>("");
@@ -608,6 +722,7 @@
     resolve: (accepted: boolean) => void;
   };
   let appDialogRequest = $state<AppDialogRequest | null>(null);
+  let showAboutModal = $state(false);
   const appDialogQueue: AppDialogRequest[] = [];
   let appDialogElement = $state<HTMLElement | null>(null);
   let appDialogReturnFocus: HTMLElement | null = null;
@@ -1146,10 +1261,12 @@
         gamesLoadRequest = loadGames();
         startupInfoRequest = api.getStartupInfo().catch(() => null);
       }
+      loadRecentlyCheckedGames();
 
       // 3. Load Runners & System Settings
       runners = scannedRunners;
       settings = loadedSettings;
+      await loadLibraryViewPreferences();
       settingsLoaded = true;
       // Start the first visible shelf before waiting for runner probes and account preferences.
       void loadStoreContent();
@@ -1737,6 +1854,7 @@
   onDestroy(() => {
     stopHeroTimer();
     unlistenNotifications?.();
+    if (libraryPreferencesSaveTimer) clearTimeout(libraryPreferencesSaveTimer);
     for (const timer of downloadRowTimers.values()) clearTimeout(timer);
     downloadRowTimers.clear();
   });
@@ -1744,6 +1862,7 @@
   function setAdultMode(targetAdult: boolean, refreshContent = true) {
     if (isAdultMode === targetAdult) return;
     isAdultMode = targetAdult;
+    loadRecentlyCheckedGames(targetAdult);
     staleNotice = null;
     fanzaBlocked = false;
 
@@ -2212,6 +2331,10 @@
 
   /** Startup お知らせ (`placement: launchPopup`). */
   async function loadLaunchNotice(targetAdult: boolean = isAdultMode) {
+    if (settings.hide_launch_advertisements) {
+      launchNotice = null;
+      return;
+    }
     try {
       const banners = await api.getGenericBanners("launchPopup", 1, targetAdult);
       if (isAdultMode === targetAdult && banners[0]?.transition?.src) {
@@ -2904,10 +3027,13 @@
     loginError = "";
     try {
       await api.issueToken(authCodeFrom(rawCode));
+      libraryPreferencesLoaded = false;
       userSession = await api.refreshUserInfo();
+      await loadLibraryViewPreferences();
       void checkDocumentAgreement();
       void syncAccountStartupPage();
       setAdultMode(userSession.is_store_start_to_adult ?? false, false);
+      loadRecentlyCheckedGames();
       // The session may now belong to a different account than the cached shelves.
       resetAccountScopedView();
       await loadGames();
@@ -2964,6 +3090,9 @@
       point: null,
       chip: null,
     };
+    libraryPreferencesLoaded = false;
+    await loadLibraryViewPreferences();
+    loadRecentlyCheckedGames();
     documentAgreementCheckSequence += 1;
     documentAgreementPrompt = null;
     documentAgreementCheckError = null;
@@ -3068,6 +3197,28 @@
       setStatus(t("device_settings_updated"));
     } catch (e) {
       deviceAuthError = formatApiError(e);
+    } finally {
+      deviceAuthBusy = false;
+    }
+  }
+
+  async function setAccountPlayerPreference(
+    preference: "background" | "minimize",
+    enabled: boolean,
+  ) {
+    deviceAuthBusy = true;
+    deviceAuthError = null;
+    try {
+      if (preference === "background") {
+        await api.updateAllowBackgroundProcess(enabled);
+        userSession = { ...userSession, is_allow_background_process: enabled };
+      } else {
+        await api.updateAllowMinimizeOnLaunch(enabled);
+        userSession = { ...userSession, is_allow_minimize_on_launch: enabled };
+      }
+      setStatus(t("device_settings_updated"));
+    } catch (error) {
+      deviceAuthError = formatApiError(error);
     } finally {
       deviceAuthBusy = false;
     }
@@ -3188,6 +3339,7 @@
       void showAppAlert(t("couldn_t_save_settings", { error: formatApiError(e) }));
       return;
     }
+    if (settings.hide_launch_advertisements) launchNotice = null;
 
     if (
       userSession.access_token &&
@@ -4618,7 +4770,6 @@
     {userMenuAnchor}
     bind:userMenuWrapEl
     {isAdultMode}
-    {dmmClientVersion}
     {versionSuccessMsg}
     onReload={handleReload}
     onSelectTab={selectTab}
@@ -4630,7 +4781,10 @@
     onToggleUserMenu={toggleUserMenu}
     onCloseUserDropdown={() => (showUserDropdown = false)}
     onOpenSettings={() => (showSettingsModal = true)}
-    onShowAbout={(msg) => void showAppAlert(msg)}
+    onOpenAbout={() => {
+      showUserDropdown = false;
+      showAboutModal = true;
+    }}
     onLogout={handleLogout}
     onOpenLogin={openLoginDialog}
     onSetAdultMode={setAdultMode}
@@ -4857,6 +5011,14 @@
       request={appDialogRequest}
       bind:dialogElement={appDialogElement}
       onClose={closeAppDialog}
+    />
+  {/if}
+
+  {#if showAboutModal}
+    <AboutModal
+      {dmmClientVersion}
+      onClose={() => (showAboutModal = false)}
+      onOpenExternalUrl={(url) => void launchExternalUrl(url)}
     />
   {/if}
 
@@ -5143,6 +5305,8 @@
       onSendDeviceAuthCode={() => void sendDeviceAuthCode()}
       onRegisterDevice={() => void registerCurrentDevice()}
       onSetDeviceAuthAll={(enabled) => void setDeviceAuthenticationAll(enabled)}
+      onSetAccountPlayerPreference={(preference, enabled) =>
+        void setAccountPlayerPreference(preference, enabled)}
       onOpenExternalUrl={(url) => void openExternalUrl(url)}
       onBrowseGlobalWinePrefix={handleBrowseGlobalWinePrefix}
       onBrowseDefaultInstallRoot={handleBrowseDefaultInstallRoot}

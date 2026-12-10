@@ -127,8 +127,15 @@ impl DmmClient {
         enabled: bool,
     ) -> Result<(), String> {
         let is_store_start_to_adult = self.session.is_store_start_to_adult;
-        self.update_user_settings(enabled, is_store_start_to_adult)
-            .await?;
+        let is_allow_minimize_on_launch = self.session.is_allow_minimize_on_launch;
+        let is_allow_background_process = self.session.is_allow_background_process;
+        self.update_user_settings(
+            enabled,
+            is_store_start_to_adult,
+            is_allow_minimize_on_launch,
+            is_allow_background_process,
+        )
+        .await?;
         self.session.is_device_authentication_all = enabled;
         self.save_session()?;
         Ok(())
@@ -136,9 +143,48 @@ impl DmmClient {
 
     pub async fn update_store_start_to_adult(&mut self, enabled: bool) -> Result<(), String> {
         let is_device_authentication_all = self.session.is_device_authentication_all;
-        self.update_user_settings(is_device_authentication_all, enabled)
-            .await?;
+        let is_allow_minimize_on_launch = self.session.is_allow_minimize_on_launch;
+        let is_allow_background_process = self.session.is_allow_background_process;
+        self.update_user_settings(
+            is_device_authentication_all,
+            enabled,
+            is_allow_minimize_on_launch,
+            is_allow_background_process,
+        )
+        .await?;
         self.session.is_store_start_to_adult = enabled;
+        self.save_session()?;
+        Ok(())
+    }
+
+    pub async fn update_allow_minimize_on_launch(&mut self, enabled: bool) -> Result<(), String> {
+        let is_device_authentication_all = self.session.is_device_authentication_all;
+        let is_store_start_to_adult = self.session.is_store_start_to_adult;
+        let is_allow_background_process = self.session.is_allow_background_process;
+        self.update_user_settings(
+            is_device_authentication_all,
+            is_store_start_to_adult,
+            enabled,
+            is_allow_background_process,
+        )
+        .await?;
+        self.session.is_allow_minimize_on_launch = enabled;
+        self.save_session()?;
+        Ok(())
+    }
+
+    pub async fn update_allow_background_process(&mut self, enabled: bool) -> Result<(), String> {
+        let is_device_authentication_all = self.session.is_device_authentication_all;
+        let is_store_start_to_adult = self.session.is_store_start_to_adult;
+        let is_allow_minimize_on_launch = self.session.is_allow_minimize_on_launch;
+        self.update_user_settings(
+            is_device_authentication_all,
+            is_store_start_to_adult,
+            is_allow_minimize_on_launch,
+            enabled,
+        )
+        .await?;
+        self.session.is_allow_background_process = enabled;
         self.save_session()?;
         Ok(())
     }
@@ -147,15 +193,17 @@ impl DmmClient {
         &self,
         is_device_authentication_all: bool,
         is_store_start_to_adult: bool,
+        is_allow_minimize_on_launch: bool,
+        is_allow_background_process: bool,
     ) -> Result<(), String> {
         let mut body = self.device_fingerprint_body();
         body.insert(
             "isAllowMinimizeOnLaunch".to_string(),
-            serde_json::json!(self.session.is_allow_minimize_on_launch),
+            serde_json::json!(is_allow_minimize_on_launch),
         );
         body.insert(
             "isAllowBackgroundProcess".to_string(),
-            serde_json::json!(self.session.is_allow_background_process),
+            serde_json::json!(is_allow_background_process),
         );
         body.insert(
             "isDeviceAuthenticationAll".to_string(),

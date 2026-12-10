@@ -200,9 +200,9 @@
             id="onboarding-theme"
             class="onboarding-select"
             options={[
+              { value: "system", label: t("theme_system") },
               { value: "light", label: t("theme_light") },
               { value: "dark", label: t("theme_dark") },
-              { value: "system", label: t("theme_system") },
             ]}
             bind:value={settings.theme}
           />

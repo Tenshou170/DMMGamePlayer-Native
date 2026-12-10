@@ -69,6 +69,9 @@ pub struct RunnerSettings {
     /// Download speed limit in KiB/s (`0` = unlimited).
     #[serde(default)]
     pub download_speed_limit_kbps: u64,
+    /// Hide the launch-popup promotional notice. Per-banner opt-outs remain server-managed.
+    #[serde(default)]
+    pub hide_launch_advertisements: bool,
 }
 
 fn default_theme() -> String {
@@ -110,6 +113,7 @@ impl Default for RunnerSettings {
             skip_fanza_warning: false,
             theme: default_theme(),
             download_speed_limit_kbps: 0,
+            hide_launch_advertisements: false,
         }
     }
 }

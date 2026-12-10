@@ -598,6 +598,24 @@ pub(super) async fn update_store_start_to_adult(
 }
 
 #[tauri::command]
+pub(super) async fn update_allow_minimize_on_launch(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut client = state.client.write().await;
+    client.update_allow_minimize_on_launch(enabled).await
+}
+
+#[tauri::command]
+pub(super) async fn update_allow_background_process(
+    enabled: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut client = state.client.write().await;
+    client.update_allow_background_process(enabled).await
+}
+
+#[tauri::command]
 pub(super) async fn get_mission_progressions(
     is_adult: bool,
     state: State<'_, AppState>,

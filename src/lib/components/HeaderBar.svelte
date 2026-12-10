@@ -3,7 +3,6 @@
   import Icon from "./Icon.svelte";
   import { rankGaugePercent } from "#lib/gameMeta.js";
   import { t } from "#lib/i18n.svelte";
-  import { APP_DISPLAY_NAME } from "#lib/window-title.js";
   import type { UserRankInfo, UserSession } from "#lib/types.js";
 
   type TopTab = "store" | "mygames" | "gamelist" | "subscription" | "mission" | "mypage";
@@ -19,7 +18,6 @@
     userMenuAnchor: { top: number; right: number };
     userMenuWrapEl: HTMLElement | null;
     isAdultMode: boolean;
-    dmmClientVersion: string;
     versionSuccessMsg: string;
     onReload: () => void;
     onSelectTab: (tab: TopTab) => void;
@@ -31,7 +29,7 @@
     onToggleUserMenu: (event: MouseEvent) => void;
     onCloseUserDropdown: () => void;
     onOpenSettings: () => void;
-    onShowAbout: (message: string) => void;
+    onOpenAbout: () => void;
     onLogout: () => void;
     onOpenLogin: () => void;
     onSetAdultMode: (adult: boolean) => void;
@@ -50,7 +48,6 @@
     userMenuAnchor,
     userMenuWrapEl = $bindable(),
     isAdultMode,
-    dmmClientVersion,
     versionSuccessMsg,
     onReload,
     onSelectTab,
@@ -62,7 +59,7 @@
     onToggleUserMenu,
     onCloseUserDropdown,
     onOpenSettings,
-    onShowAbout,
+    onOpenAbout,
     onLogout,
     onOpenLogin,
     onSetAdultMode,
@@ -327,12 +324,9 @@
               <button
                 type="button"
                 class="popover-row-btn"
-                onclick={() =>
-                  onShowAbout(
-                    `${APP_DISPLAY_NAME}\n${t("dmm_client_version")}: v${dmmClientVersion}`,
-                  )}
+                onclick={onOpenAbout}
               >
-                <span>{t("about_dmm_games_player")}</span>
+                <span>{t("about")}</span>
               </button>
             </div>
 

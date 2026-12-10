@@ -757,6 +757,7 @@ footer > button {
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
+  line-height: 1.5;
 }
 
 .dialog-footer {
@@ -943,6 +944,7 @@ footer > button {
   margin: 0;
   font-size: 11px;
   font-weight: bold;
+  line-height: 1.4;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--dmm-text-muted);
@@ -950,9 +952,10 @@ footer > button {
 
 .settings-check {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-size: 12px;
+  line-height: 1.45;
   color: var(--dmm-text-main);
   cursor: pointer;
 }
@@ -961,6 +964,7 @@ footer > button {
   width: 14px;
   height: 14px;
   flex: 0 0 auto;
+  margin: 2px 0 0;
   accent-color: var(--dmm-action-bg);
 }
 
@@ -987,6 +991,7 @@ footer > button {
 
 .form-lbl {
   font-size: 12px;
+  line-height: 1.4;
   color: var(--dmm-text-muted);
 }
 
@@ -996,9 +1001,11 @@ footer > button {
 }
 
 .form-hint {
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--dmm-text-muted);
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .settings-text-input {

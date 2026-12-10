@@ -1,13 +1,14 @@
 <script lang="ts">
   import { api } from "#lib/api.js";
   import { gamesNewsUrl } from "#lib/dmm-link-router.js";
-  import { accessLabel, gameAccess, playedLabel, rankGaugePercent } from "#lib/gameMeta.js";
+  import { accessLabel, gameAccess, rankGaugePercent } from "#lib/gameMeta.js";
   import { formatDmmComment } from "#lib/html.js";
   import { locale, t } from "#lib/i18n.svelte";
   import type {
     GameItem,
     GenericBanner,
     HomeGameItem,
+    RecentlyCheckedGame,
     StoreTopBanners,
     UserRankInfo,
     UserSession,
@@ -67,7 +68,7 @@
     heroMediaReady: boolean;
     newReleaseStart: number;
     games: GameItem[];
-    recentGames: GameItem[];
+    recentGames: RecentlyCheckedGame[];
     userRank: UserRankInfo | null;
     genericBanners: GenericBanner[];
     isAdultMode: boolean;
@@ -246,12 +247,11 @@
                 type="button"
                 class="recent-checked-row"
                 onclick={() =>
-                  onOpenInternalProduct(g.product_id, g.is_adult, g.title, g.package_image_url)}
+                onOpenInternalProduct(g.product_id, g.is_adult, g.title, g.image_url)}
               >
-                <img src={g.package_image_url ?? ""} alt={g.title} loading="lazy" />
+                <img src={g.image_url ?? ""} alt={g.title} loading="lazy" />
                 <span class="recent-checked-meta">
                   <span class="recent-checked-title">{g.title}</span>
-                  <span class="recent-checked-sub">{playedLabel(g, locale()) || t("downloads")}</span>
                 </span>
               </button>
             </li>
@@ -1743,11 +1743,6 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-  .recent-checked-sub {
-    margin-top: 2px;
-    font-size: 10px;
-    color: var(--dmm-text-muted);
   }
   .recent-checked-row:hover .recent-checked-title {
     color: var(--dmm-orange-ink);

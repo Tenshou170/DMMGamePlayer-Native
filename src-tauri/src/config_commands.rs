@@ -1,5 +1,116 @@
 use super::*;
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum LibraryFloorPreference {
+    All,
+    General,
+    Adult,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum LibraryFormatPreference {
+    Downloads,
+    Browser,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum LibraryInstallStatePreference {
+    All,
+    Installed,
+    Uninstalled,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum LibrarySortPreference {
+    Recent,
+    Title,
+    Playtime,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "snake_case")]
+pub(super) struct LibraryViewPreferences {
+    pub floor: LibraryFloorPreference,
+    pub format: LibraryFormatPreference,
+    pub install_state: LibraryInstallStatePreference,
+    pub update_only: bool,
+    pub favorite_only: bool,
+    pub sort: LibrarySortPreference,
+}
+
+impl Default for LibraryViewPreferences {
+    fn default() -> Self {
+        Self {
+            floor: LibraryFloorPreference::All,
+            format: LibraryFormatPreference::Downloads,
+            install_state: LibraryInstallStatePreference::All,
+            update_only: false,
+            favorite_only: false,
+            sort: LibrarySortPreference::Recent,
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) fn get_library_view_preferences(
+    account_id: String,
+    state: State<'_, AppState>,
+) -> Result<LibraryViewPreferences, String> {
+    let path = state.paths.config_file("library-view.json");
+    if account_id.trim().is_empty() {
+        return Err("The account identifier is empty".to_string());
+    }
+    match storage::read_json::<HashMap<String, LibraryViewPreferences>>(&path) {
+        storage::Loaded::Missing => Ok(LibraryViewPreferences::default()),
+        storage::Loaded::Present(preferences) => {
+            Ok(preferences.get(&account_id).cloned().unwrap_or_default())
+        }
+        storage::Loaded::Corrupt => Err(format!(
+            "Could not read library preferences from {}",
+            path.display()
+        )),
+        storage::Loaded::Newer => Err(format!(
+            "Library preferences in {} were saved by a newer version",
+            path.display()
+        )),
+    }
+}
+
+#[tauri::command]
+pub(super) fn save_library_view_preferences(
+    account_id: String,
+    preferences: LibraryViewPreferences,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if account_id.trim().is_empty() {
+        return Err("The account identifier is empty".to_string());
+    }
+    let path = state.paths.config_file("library-view.json");
+    let mut saved = match storage::read_json::<HashMap<String, LibraryViewPreferences>>(&path) {
+        storage::Loaded::Missing => HashMap::new(),
+        storage::Loaded::Present(saved) => saved,
+        storage::Loaded::Corrupt => {
+            return Err(format!(
+                "Could not read library preferences from {}",
+                path.display()
+            ));
+        }
+        storage::Loaded::Newer => {
+            return Err(format!(
+                "Library preferences in {} were saved by a newer version",
+                path.display()
+            ));
+        }
+    };
+    saved.insert(account_id, preferences);
+    storage::write_json(&path, &saved, true).map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub(super) fn open_log_folder(state: State<'_, AppState>) -> Result<(), String> {
     open_directory(state.paths.logs_dir())
@@ -185,4 +296,34 @@ pub(super) fn open_config_folder(state: State<'_, AppState>) -> Result<(), Strin
 #[tauri::command]
 pub(super) fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
     open_directory(state.paths.data.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_preferences_are_account_scoped_and_default_missing_fields() {
+        let stored: HashMap<String, LibraryViewPreferences> =
+            serde_json::from_value(serde_json::json!({
+                "account-a": {
+                    "floor": "adult",
+                    "format": "browser",
+                    "install_state": "uninstalled",
+                    "sort": "title"
+                }
+            }))
+            .unwrap();
+
+        let account_a = stored.get("account-a").unwrap();
+        assert!(matches!(account_a.floor, LibraryFloorPreference::Adult));
+        assert!(matches!(account_a.format, LibraryFormatPreference::Browser));
+        assert!(matches!(
+            account_a.install_state,
+            LibraryInstallStatePreference::Uninstalled
+        ));
+        assert!(!account_a.update_only);
+        assert!(!account_a.favorite_only);
+        assert!(!stored.contains_key("account-b"));
+    }
 }
