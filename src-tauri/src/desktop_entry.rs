@@ -472,7 +472,7 @@ fn entry_content(
          Version=1.5\n\
          Name={name}\n\
          Comment={comment}\n\
-         Exec={exec} launch {product_id_arg}\n\
+         Exec={exec} launch {product_id_arg} --notify\n\
          Icon={icon}\n\
          Terminal=false\n\
          Categories=Game;\n\
@@ -629,7 +629,7 @@ mod tests {
     fn content_launches_through_the_headless_bootstrapper() {
         let content = entry_content("gakumas", "学園アイドルマスター", "GCL", "/tmp/gakumas.png")
             .expect("content");
-        assert!(content.contains("launch \"gakumas\""));
+        assert!(content.contains("launch \"gakumas\" --notify"));
         assert!(!content.contains("--type"));
         assert!(content.contains("Name=学園アイドルマスター"));
         assert!(content.contains("Categories=Game;"));
@@ -650,7 +650,7 @@ mod tests {
             "/tmp/girlscreation.png",
         )
         .expect("content");
-        assert!(content.contains("launch \"girlscreation_r\""));
+        assert!(content.contains("launch \"girlscreation_r\" --notify"));
         assert!(content.contains("X-DMM-Game-Type=ACL"));
     }
 

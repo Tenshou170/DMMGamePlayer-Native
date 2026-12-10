@@ -49,7 +49,7 @@ enum CliAction {
     },
     Launch {
         request: LaunchRequest,
-        from_protocol: bool,
+        notify_on_success: bool,
     },
     Install {
         product_id: String,
@@ -368,7 +368,7 @@ GAME & LIBRARY COMMANDS:
   list-browser-games [--json]           List owned DMM/FANZA browser games
   install <PRODUCT_ID> [--dir <PATH>] [--type <GCL|ACL>]
                                         Download and install a game headlessly
-  launch <PRODUCT_ID>                   Launch an installed game via Proton/UMU
+  launch <PRODUCT_ID> [--notify]        Launch an installed game via Proton/UMU
   uninstall <PRODUCT_ID> [--type <GCL|ACL>]
                                         Uninstall a game and remove its shortcut
   handle-protocol <dmmgameplayer://...> Handle a dmmgameplayer:// URI
@@ -411,7 +411,7 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
     {
         return Some(request.map(|request| CliAction::Launch {
             request,
-            from_protocol: true,
+            notify_on_success: true,
         }));
     }
 
@@ -429,12 +429,14 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
         "list-browser-games" => Some(Ok(CliAction::ListBrowserGames {
             json: rest.iter().any(|a| a == "--json"),
         })),
-        "launch" => Some(parse_launch_cmd_args(rest).and_then(|product_id| {
-            validate_launch_request(product_id, None).map(|request| CliAction::Launch {
-                request,
-                from_protocol: false,
-            })
-        })),
+        "launch" => Some(parse_launch_cmd_args(rest).and_then(
+            |(product_id, requested_notification)| {
+                validate_launch_request(product_id, None).map(|request| CliAction::Launch {
+                    request,
+                    notify_on_success: requested_notification || launched_from_desktop_entry(),
+                })
+            },
+        )),
         "install" => Some(parse_install_args(rest)),
         "uninstall" => Some(parse_product_cmd_args("uninstall", rest).and_then(
             |(product_id, game_type)| {
@@ -491,11 +493,33 @@ fn parse_auth_args(args: &[String]) -> Result<CliAction, String> {
     Ok(CliAction::Auth { code, url })
 }
 
-fn parse_launch_cmd_args(args: &[String]) -> Result<String, String> {
-    match args {
-        [product_id] if !product_id.starts_with('-') => Ok(product_id.clone()),
-        _ => Err("Usage: dmmgp-native launch <product-id>".to_string()),
+fn parse_launch_cmd_args(args: &[String]) -> Result<(String, bool), String> {
+    let mut product_id = None;
+    let mut notify_on_success = false;
+    for arg in args {
+        match arg.as_str() {
+            "--notify" if !notify_on_success => notify_on_success = true,
+            value if !value.starts_with('-') && product_id.is_none() => {
+                product_id = Some(value.to_string())
+            }
+            other => return Err(format!("Unexpected argument in launch: {other}")),
+        }
     }
+    let product_id = product_id
+        .ok_or_else(|| "Usage: dmmgp-native launch <product-id> [--notify]".to_string())?;
+    Ok((product_id, notify_on_success))
+}
+
+#[cfg(target_os = "linux")]
+fn launched_from_desktop_entry() -> bool {
+    // Older generated shortcuts do not include --notify, so recognize desktop launch markers too.
+    std::env::var_os("GIO_LAUNCHED_DESKTOP_FILE").is_some()
+        || std::env::var_os("DESKTOP_STARTUP_ID").is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launched_from_desktop_entry() -> bool {
+    false
 }
 
 fn parse_product_cmd_args(name: &str, args: &[String]) -> Result<(String, Option<String>), String> {
@@ -617,8 +641,8 @@ async fn execute_cli_action(action: CliAction) -> Result<(), String> {
         CliAction::ListBrowserGames { json } => cli_list_browser_games(json).await,
         CliAction::Launch {
             request,
-            from_protocol,
-        } => launch(request, from_protocol).await,
+            notify_on_success,
+        } => launch(request, notify_on_success).await,
         CliAction::Install {
             product_id,
             game_type,
@@ -992,7 +1016,7 @@ async fn cli_handle_protocol(uri: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn launch(request: LaunchRequest, from_protocol: bool) -> Result<(), String> {
+async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), String> {
     let paths = AppPaths::from_xdg();
     paths.ensure_dirs().map_err(|error| error.to_string())?;
     let client = authenticated_client(&paths).await?;
@@ -1088,7 +1112,7 @@ async fn launch(request: LaunchRequest, from_protocol: bool) -> Result<(), Strin
     }
 
     let game_title = launch.title.as_deref().unwrap_or(&request.product_id);
-    if from_protocol {
+    if notify_on_success {
         notify_launch_success(&paths, &request.product_id, game_title, pid).await;
     } else {
         println!("Launched {game_title} (PID: {pid})");
@@ -1233,41 +1257,56 @@ fn notify_user(title: &str, message: &str) {
 #[cfg(target_os = "linux")]
 async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &str, pid: u32) {
     let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
-    let notification_title = "DMM Game Player";
-    let notification_body = format!("Launched {game_title} (PID: {pid})");
+    let notification_title = "Game launched";
+    let notification_body = format!("{game_title} (PID: {pid})");
+    let title = notification_title.to_string();
+    let body = notification_body.clone();
+    match tokio::task::spawn_blocking(move || send_notification(&title, &body)).await {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => logging::log_line(
+            paths,
+            &format!("notify-send launch notification failed: {error}"),
+        ),
+        Err(error) => logging::log_line(
+            paths,
+            &format!("notify-send launch notification task failed: {error}"),
+        ),
+    }
+
     match tokio::time::timeout(
         Duration::from_secs(2),
         crate::portal::notify(&notification_id, notification_title, &notification_body),
     )
     .await
     {
-        Ok(Ok(())) => return,
-        Ok(Err(error)) => logging::log_line(
-            paths,
-            &format!("Portal launch notification failed: {error}"),
-        ),
-        Err(_) => logging::log_line(paths, "Portal launch notification timed out"),
-    }
-
-    let title = notification_title.to_string();
-    let body = notification_body;
-    match tokio::task::spawn_blocking(move || send_notification(&title, &body)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => logging::log_line(
             paths,
-            &format!("Fallback launch notification failed: {error}"),
+            &format!("Portal launch notification fallback failed: {error}"),
         ),
-        Err(error) => logging::log_line(
-            paths,
-            &format!("Fallback launch notification task failed: {error}"),
-        ),
+        Err(_) => logging::log_line(paths, "Portal launch notification fallback timed out"),
     }
 }
 
 #[cfg(target_os = "linux")]
 fn send_notification(title: &str, message: &str) -> Result<(), String> {
-    let status = Command::new("notify-send")
-        .args([title, message])
+    send_notification_with_program("notify-send", title, message)
+}
+
+#[cfg(target_os = "linux")]
+fn send_notification_with_program(
+    program: impl AsRef<std::ffi::OsStr>,
+    title: &str,
+    message: &str,
+) -> Result<(), String> {
+    let status = Command::new(program)
+        .args([
+            "--app-name=DMM Game Player",
+            "--icon=dmmgp-native",
+            "--hint=string:desktop-entry:dmmgp-native",
+            title,
+            message,
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1296,7 +1335,7 @@ mod tests {
                     product_id: "my_game-1".to_string(),
                     game_type: None,
                 },
-                from_protocol: false,
+                notify_on_success: false,
             }
         );
         assert!(
@@ -1308,6 +1347,64 @@ mod tests {
             ])
             .unwrap()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn launch_subcommand_can_request_a_desktop_notification() {
+        let action = parse_cli_action(&["launch".into(), "my_game-1".into(), "--notify".into()])
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            action,
+            CliAction::Launch {
+                notify_on_success: true,
+                ..
+            }
+        ));
+        assert!(
+            parse_cli_action(&[
+                "launch".into(),
+                "my_game-1".into(),
+                "--notify".into(),
+                "--notify".into()
+            ])
+            .unwrap()
+            .is_err()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notification_invokes_notify_send_with_app_identity_title_and_message() {
+        use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+        let directory = std::env::temp_dir().join(format!(
+            "dmmgp-notify-send-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let mock_notify_send = directory.join("notify-send");
+        fs::write(
+            &mock_notify_send,
+            "#!/bin/sh\n[ \"$#\" -eq 5 ] && [ \"$1\" = \"--app-name=DMM Game Player\" ] && [ \"$2\" = \"--icon=dmmgp-native\" ] && [ \"$3\" = \"--hint=string:desktop-entry:dmmgp-native\" ] && [ \"$4\" = \"Test title\" ] && [ \"$5\" = \"Message with spaces\" ]\n",
+        )
+        .unwrap();
+        fs::set_permissions(&mock_notify_send, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = send_notification_with_program(
+            PathBuf::from(&mock_notify_send),
+            "Test title",
+            "Message with spaces",
+        );
+        fs::remove_dir_all(directory).unwrap();
+        assert!(
+            result.is_ok(),
+            "mock notify-send rejected the arguments: {result:?}"
         );
     }
 
@@ -1330,7 +1427,7 @@ mod tests {
                     product_id: "umamusume".to_string(),
                     game_type: Some("GCL".to_string()),
                 },
-                from_protocol: true,
+                notify_on_success: true,
             }
         );
         assert!(parse_cli_action(&["--hidden".into()]).is_none());
