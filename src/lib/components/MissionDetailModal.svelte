@@ -5,6 +5,8 @@
   import type { MissionDetail } from "#lib/types.js";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
+  import MissionRelatedApps from "./MissionRelatedApps.svelte";
+  import MissionStepTree from "./MissionStepTree.svelte";
 
   let {
     missionDetail,
@@ -17,6 +19,7 @@
     onChallenge,
     onClaim,
     onClaimCurrent,
+    onOpenDetails,
     onOpenLink,
   }: {
     missionDetail: MissionDetail | null;
@@ -29,6 +32,7 @@
     onChallenge: (target: MissionDetail) => void;
     onClaim: (target: MissionDetail) => void;
     onClaimCurrent: () => void;
+    onOpenDetails: (target: MissionDetail) => void;
     onOpenLink?: (url: string) => void;
   } = $props();
 
@@ -42,30 +46,24 @@
     event.preventDefault();
     onOpenLink?.(href);
   }
-</script>
 
-{#snippet stepActions(target: MissionDetail)}
-  {#if target.is_button_visible && target.link}
-    <Button
-      variant="link"
-      size="sm"
-      disabled={challenging}
-      onclick={() => onChallenge(target)}
-    >
-      {t("mission_challenge")}
-    </Button>
-  {/if}
-  {#if target.is_claimable}
-    <Button
-      variant="link"
-      size="sm"
-      disabled={claiming}
-      onclick={() => onClaim(target)}
-    >
-      {claiming ? t("claiming") : t("claim")}
-    </Button>
-  {/if}
-{/snippet}
+  function statusLabel(status: string): string {
+    switch (status.trim().toLowerCase()) {
+      case "achieved":
+        return t("mission_reward_available");
+      case "completed":
+      case "complete":
+        return t("mission_completed");
+      case "preparation":
+      case "locked":
+        return t("mission_locked");
+      case "challenge":
+        return t("mission_challenge_available");
+      default:
+        return t("mission_in_progress");
+    }
+  }
+</script>
 
 <div
   class="dmm-modal-backdrop"
@@ -95,6 +93,7 @@
             <div class="mission-detail-title">{missionDetail.title}</div>
             <div class="mission-detail-meta">
               <span>{t("progress")}: {missionDetail.achieved}/{missionDetail.requested}</span>
+              <span>{missionDetail.is_locked ? t("mission_locked") : statusLabel(missionDetail.status)}</span>
               {#if missionDetail.expire_at}
                 <span>{t("mission_deadline", { date: missionDetail.expire_at })}</span>
               {/if}
@@ -106,58 +105,36 @@
           <p>{t("reward")}: {rewardLabel}</p>
         </div>
 
+        <MissionRelatedApps
+          apps={missionDetail.related_apps}
+          onOpenLink={(url) => onOpenLink?.(url)}
+        />
+
+        {#if missionDetail.is_locked}
+          <div class="mission-detail-lock-notice" role="note">
+            <Icon name="lock" size={18} />
+            <span>{t("mission_unlock_previous_steps")}</span>
+          </div>
+        {/if}
+
         {#if missionDetail.description}
           <div class="mission-detail-html">{@html sanitizeHtml(missionDetail.description)}</div>
         {/if}
         {#if missionDetail.notes}
           <div class="mission-detail-html mission-detail-notes">
-            {@html sanitizeHtml(missionDetail.notes)}
+            {@html sanitizeHtml(missionDetail.notes.replace(/\r?\n/g, "<br />"))}
           </div>
         {/if}
 
         {#if missionDetail.missions?.length}
-          <div class="mission-step-list">
-            {#each missionDetail.missions as step}
-              <section class="mission-step">
-                <div class="mission-step-head">
-                  <strong>{step.title}</strong>
-                  {#if step.requested > 0}
-                    <span>{step.achieved}/{step.requested}</span>
-                  {/if}
-                  {@render stepActions(step)}
-                </div>
-                {#if step.notes}
-                  <div class="mission-detail-html">{@html sanitizeHtml(step.notes)}</div>
-                {/if}
-                {#if step.missions?.length}
-                  <ul>
-                    {#each step.missions as leaf}
-                      <li>
-                        <span>{leaf.title}</span>
-                        {#if leaf.requested > 0}
-                          <span class="mission-leaf-progress">{leaf.achieved}/{leaf.requested}</span>
-                        {/if}
-                        {@render stepActions(leaf)}
-                      </li>
-                      {#if leaf.missions?.length}
-                        {#each leaf.missions as deepLeaf}
-                          <li class="mission-leaf-deep">
-                            <span>{deepLeaf.title}</span>
-                            {#if deepLeaf.requested > 0}
-                              <span class="mission-leaf-progress">
-                                {deepLeaf.achieved}/{deepLeaf.requested}
-                              </span>
-                            {/if}
-                            {@render stepActions(deepLeaf)}
-                          </li>
-                        {/each}
-                      {/if}
-                    {/each}
-                  </ul>
-                {/if}
-              </section>
-            {/each}
-          </div>
+          <MissionStepTree
+            missions={missionDetail.missions}
+            {challenging}
+            {claiming}
+            onOpenDetails={onOpenDetails}
+            onChallenge={onChallenge}
+            onClaim={onClaim}
+          />
         {/if}
 
         {#if error}
@@ -172,7 +149,7 @@
       <Button variant="secondary" onclick={onClose}>
         {t("close")}
       </Button>
-      {#if missionDetail && missionDetail.is_button_visible && missionDetail.link}
+      {#if missionDetail && missionDetail.is_button_visible && missionDetail.link && !missionDetail.is_locked}
         <Button
           variant="primary"
           disabled={challenging}
@@ -181,7 +158,7 @@
           {t("mission_challenge")}
         </Button>
       {/if}
-      {#if missionDetail?.is_claimable}
+      {#if missionDetail?.is_claimable && !missionDetail.is_locked}
         <Button variant="primary" disabled={claiming} onclick={onClaimCurrent}>
           {claiming ? t("claiming") : t("claim")}
         </Button>
@@ -192,7 +169,8 @@
 
 <style>
   .mission-detail-dialog {
-    width: 560px;
+    width: min(860px, calc(100vw - 32px));
+    max-height: min(90vh, 960px);
   }
 
   .mission-detail-head {
@@ -256,58 +234,14 @@
     color: var(--dmm-warn-text);
   }
 
-  .mission-step-list {
+  .mission-detail-lock-notice {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .mission-step {
-    border: 1px solid var(--dmm-gray-border);
-    border-radius: 4px;
-    padding: 8px 10px;
-  }
-
-  .mission-step-head {
-    display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: 12px;
-  }
-
-  .mission-step-head > strong {
-    flex: 1 1 180px;
-    min-width: 0;
-  }
-
-  .mission-step ul {
-    margin: 8px 0 0;
-    padding-left: 18px;
-    font-size: 11px;
-  }
-
-  .mission-step li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
     gap: 10px;
-    margin: 4px 0;
-  }
-
-  .mission-step li > span:first-child {
-    flex: 1 1 140px;
-    min-width: 0;
-  }
-
-  .mission-leaf-deep {
-    margin-left: 10px !important;
-  }
-
-  .mission-leaf-progress {
-    color: var(--dmm-text-muted);
-    white-space: nowrap;
+    padding: 12px;
+    color: var(--dmm-text-main);
+    background: var(--dmm-warn-bg);
+    border-radius: var(--dmm-radius-card);
+    font-size: 12px;
   }
 </style>

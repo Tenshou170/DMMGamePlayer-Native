@@ -1,35 +1,87 @@
 <script lang="ts">
+  import { sanitizeHtml } from "#lib/html.js";
   import Button from "./Button.svelte";
+  import Icon from "./Icon.svelte";
+  import MissionDetailPanel from "./MissionDetailPanel.svelte";
   import { locale, t } from "#lib/i18n.svelte";
-  import type { MissionCatalogData, MissionHeadline, MissionItem } from "#lib/types.js";
+  import type {
+    MissionCatalogData,
+    MissionDetail,
+    MissionHeadline,
+    MissionItem,
+    MissionTermItem,
+  } from "#lib/types.js";
 
   type MissionFilter = "all" | "limited" | "daily" | "weekly" | "monthly";
   type MedalPath = "/medal/" | "/medal/history/";
+  type MissionSection = "limited" | "daily" | "weekly" | "monthly";
 
   interface Props {
     missionData: MissionCatalogData | null;
     missionHeadline: MissionHeadline | null;
+    missionTerms: MissionTermItem[] | null;
+    missionTermsError: string | null;
+    detailPanel: MissionDetail | null;
+    detailPanelOpen: boolean;
+    detailPanelLoading: boolean;
+    detailPanelError: string | null;
     isAdultMode: boolean;
     missionFilter: MissionFilter;
+    profileRegistered: boolean;
+    profileRegistrationUrl: string;
     setAdultMode: (adult: boolean) => void;
-    openMissionDetail: (mission: { id: string }) => Promise<void>;
+    openMissionDetail: (mission: { id: string; labels?: string[] }) => Promise<void>;
+    openStepDetail: (mission: MissionDetail) => void;
+    onChallenge: (mission: MissionDetail) => void;
+    onClaim: (mission: MissionDetail) => void;
+    onBackFromDetail: () => void;
+    challenging: boolean;
+    claiming: boolean;
+    openMissionLink: (url: string) => void;
     openExternalUrl: (url: string | null) => Promise<void>;
     missionUrl: (path: MedalPath) => string;
     supportUrl: () => string;
+    canClaimAll: boolean;
+    claimingAll: boolean;
+    onClaimAll: () => void;
+    onClaimDetailRewards: () => void;
   }
 
   let {
     missionData,
     missionHeadline,
+    missionTerms,
+    missionTermsError,
+    detailPanel,
+    detailPanelOpen,
+    detailPanelLoading,
+    detailPanelError,
     isAdultMode,
     missionFilter = $bindable(),
+    profileRegistered,
+    profileRegistrationUrl,
     setAdultMode,
     openMissionDetail,
+    openStepDetail,
+    onChallenge,
+    onClaim,
+    onBackFromDetail,
+    challenging,
+    claiming,
+    openMissionLink,
     openExternalUrl,
     missionUrl,
     supportUrl,
+    canClaimAll,
+    claimingAll,
+    onClaimAll,
+    onClaimDetailRewards,
   }: Props = $props();
 
+  const sectionKeys: MissionSection[] = ["limited", "daily", "weekly", "monthly"];
+  let missionSections = $derived(
+    sectionKeys.map((key) => ({ key, items: missionData?.[key] ?? [] })),
+  );
   let totalMissionCount = $derived(
     missionData
       ? missionData.limited.length +
@@ -69,9 +121,181 @@
     if (!close) return formatDate(open);
     return t("date_range", { start: formatDate(open), end: formatDate(close) });
   }
+
+  function normalizedStatus(status: string): string {
+    return status.trim().toLowerCase();
+  }
+
+  function missionStatusKey(status: string): string {
+    switch (normalizedStatus(status)) {
+      case "achieved":
+        return "mission_reward_available";
+      case "completed":
+      case "complete":
+        return "mission_completed";
+      case "preparation":
+      case "locked":
+        return "mission_locked";
+      case "challenge":
+        return "mission_challenge_available";
+      default:
+        return "mission_in_progress";
+    }
+  }
+
+  function missionStatusClass(status: string): string {
+    switch (normalizedStatus(status)) {
+      case "achieved":
+        return "claimable";
+      case "completed":
+      case "complete":
+        return "completed";
+      case "preparation":
+      case "locked":
+        return "locked";
+      default:
+        return "";
+    }
+  }
+
+  function missionRewardParts(mission: Pick<MissionItem, "m_medal" | "dmm_point" | "gr_point">) {
+    return [
+      mission.m_medal > 0
+        ? t("mission_medal_amount", { amount: mission.m_medal.toLocaleString(locale()) })
+        : null,
+      mission.dmm_point > 0
+        ? t("mission_dmm_point_amount", { amount: mission.dmm_point.toLocaleString(locale()) })
+        : null,
+      mission.gr_point > 0
+        ? t("mission_gr_point_amount", { amount: mission.gr_point.toLocaleString(locale()) })
+        : null,
+    ].filter((part): part is string => part !== null);
+  }
+
+  function missionResetNote(section: MissionSection): string | null {
+    switch (section) {
+      case "daily":
+        return t("mission_daily_reset_note");
+      case "weekly":
+        return t("mission_weekly_reset_note");
+      case "monthly":
+        return t("mission_monthly_reset_note");
+      default:
+        return null;
+    }
+  }
+
+  function visibleMissionCount(): number {
+    if (!missionData) return 0;
+    return missionSections
+      .filter(({ key }) => missionFilter === "all" || missionFilter === key)
+      .reduce((count, section) => count + section.items.length, 0);
+  }
+
+  function headlineRewardLabel(): string | null {
+    if (!missionHeadline?.reward) return null;
+    const { reward_type, quantity } = missionHeadline.reward;
+    const amount = quantity.toLocaleString(locale());
+    switch (reward_type.toLowerCase()) {
+      case "mmedal":
+        return t("mission_medal_amount", { amount });
+      case "dmmpoint":
+        return t("mission_dmm_point_amount", { amount });
+      case "grpoint":
+        return t("mission_gr_point_amount", { amount });
+      default:
+        return quantity ? `${amount} ${reward_type}` : null;
+    }
+  }
+
+  function handleTermsClick(event: MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest("a[href]");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    if (!href) return;
+    event.preventDefault();
+    void openExternalUrl(href);
+  }
 </script>
 
+{#snippet missionCard(mission: MissionItem)}
+  {@const rewards = missionRewardParts(mission)}
+  {@const statusClass = missionStatusClass(mission.status)}
+  <button
+    type="button"
+    class="mission-item-card"
+    class:claimable={statusClass === "claimable"}
+    class:completed={statusClass === "completed"}
+    class:locked={statusClass === "locked"}
+    onclick={() => void openMissionDetail(mission)}
+  >
+    <img
+      src={mission.icon || "https://pics.dmm.com/digital/gameplayer/common/default.png"}
+      alt=""
+      class="mission-card-thumb"
+      loading="lazy"
+    />
+    <span class="mission-card-content">
+      <span class="mission-labels-row">
+        {#if mission.labels.includes("new")}
+          <span class="m-badge badge-new">{t("new")}</span>
+        {/if}
+        {#if mission.labels.includes("limited")}
+          <span class="m-badge badge-limited">{t("limited")}</span>
+        {/if}
+        {#if mission.labels.includes("stepup")}
+          <span class="m-badge badge-stepup">{t("step_up")}</span>
+        {/if}
+        {#if mission.labels.includes("lottery")}
+          <span class="m-badge badge-lottery">{t("lottery")}</span>
+        {/if}
+      </span>
+      <span class="mission-card-title">{mission.title}</span>
+      <span class="mission-reward-line">
+        {#each rewards as reward, index}
+          {#if index > 0}<span aria-hidden="true"> / </span>{/if}
+          {reward}
+        {:else}
+          {t("none")}
+        {/each}
+      </span>
+      <span class="mission-footer-line">
+        <span class={`mission-status-text ${statusClass}`}>{t(missionStatusKey(mission.status))}</span>
+        <span>{mission.achieved}/{mission.requested} {t("clear")}</span>
+        {#if mission.expire_at}
+          <span class="mission-deadline-text">{t("mission_deadline", { date: mission.expire_at })}</span>
+        {/if}
+      </span>
+    </span>
+    {#if statusClass === "locked"}
+      <span class="mission-lock-overlay" aria-hidden="true">
+        <span class="mission-lock-icon"><Icon name="lock" size={22} /></span>
+      </span>
+    {/if}
+  </button>
+{/snippet}
+
       <div class="mission-view-layout">
+        {#if detailPanelOpen}
+          <MissionDetailPanel
+            missionDetail={detailPanel}
+            {missionTerms}
+            {missionTermsError}
+            loading={detailPanelLoading}
+            error={detailPanelError}
+            {challenging}
+            {claiming}
+            claimingAll={claimingAll}
+            onBack={onBackFromDetail}
+            onOpenDetails={openStepDetail}
+            onChallenge={onChallenge}
+            onClaim={onClaim}
+            onClaimAll={onClaimDetailRewards}
+            onOpenLink={openMissionLink}
+          />
+        {:else}
         <!-- Top Black Banner -->
         <div class="mission-top-black-banner">
           <div class="mission-banner-inner">
@@ -119,6 +343,21 @@
         </div>
 
         <div class="mission-content-canvas">
+          {#if !profileRegistered}
+            <section class="mission-profile-gate" aria-labelledby="mission-profile-title">
+              <span class="mission-profile-icon"><Icon name="person" size={24} /></span>
+              <div class="mission-profile-copy">
+                <h2 id="mission-profile-title">{t("profile_registration_required")}</h2>
+                <p>{t("mission_profile_registration_notice")}</p>
+              </div>
+              <Button
+                variant="primary"
+                onclick={() => void openExternalUrl(profileRegistrationUrl)}
+              >
+                {t("register_profile")}
+              </Button>
+            </section>
+          {:else}
           <!-- Headline mission (POST /v5/mission/headline) -->
           {#if missionHeadline}
             <div class="mission-headline-card">
@@ -168,7 +407,7 @@
                 {/if}
                 {#if missionHeadline.reward}
                   <div class="mh-reward">
-                    {t("reward_m_medals", { count: missionHeadline.reward.quantity.toLocaleString(locale()) })}
+                    {headlineRewardLabel()}
                     {#if missionHeadline.reward.winners}{t("winners_lottery", { n: missionHeadline.reward.winners })}{/if}
                   </div>
                 {/if}
@@ -191,6 +430,18 @@
                 </div>
               </div>
             </div>
+          {/if}
+
+          {#if canClaimAll}
+            <section class="mission-claim-banner" role="status">
+              <span class="mission-claim-copy">
+                <Icon name="gift" size={20} />
+                <span>{t("mission_rewards_available")}</span>
+              </span>
+              <Button variant="primary" disabled={claimingAll} onclick={onClaimAll}>
+                {claimingAll ? t("claiming") : t("claim_all_missions")}
+              </Button>
+            </section>
           {/if}
 
           <!-- Filter Pills Bar -->
@@ -250,168 +501,35 @@
           <div class="mission-columns-grid">
             <!-- Left Column: Mission Cards List -->
             <div class="mission-cards-col">
-              {#if missionFilter === "all" || missionFilter === "limited"}
-                <div class="mission-section-group">
-                  <h3 class="mission-group-heading">{t("limited_missions")}</h3>
-                  {#each (missionData ? missionData.limited : []) as m}
-                    <div
-                    class="mission-item-card"
-                    class:claimable={m.status === "achieved"}
-                    role="button"
-                    tabindex="0"
-                    onclick={() => void openMissionDetail(m)}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void openMissionDetail(m);
-                      }
-                    }}
-                  >
-                      <img src={m.icon || "https://pics.dmm.com/digital/gameplayer/common/default.png"} alt={m.title} class="mission-card-thumb" />
-                      <div class="mission-card-content">
-                        <div class="mission-labels-row">
-                          {#if m.labels.includes("new")}
-                            <span class="m-badge badge-new">{t("new")}</span>
-                          {/if}
-                          {#if m.labels.includes("limited")}
-                            <span class="m-badge badge-limited">{t("limited")}</span>
-                          {/if}
-                          {#if m.labels.includes("stepup")}
-                            <span class="m-badge badge-stepup">{t("step_up")}</span>
-                          {/if}
-                          {#if m.labels.includes("lottery")}
-                            <span class="m-badge badge-lottery">{t("lottery")}</span>
-                          {/if}
-                        </div>
-                        <div class="mission-card-title">{m.title}</div>
-                        <div class="mission-reward-line">
-                          <span class="reward-icon">Ⓜ</span> +{m.m_medal}
-                        </div>
-                        <div class="mission-footer-line">
-                          <span class="mission-status-text">{m.achieved}/{m.requested} {t("clear")}</span>
-                          {#if m.expire_at}
-                            <span class="mission-deadline-text">{t("mission_deadline", { date: m.expire_at })}</span>
-                          {/if}
-                        </div>
+              {#if missionData}
+                {#each missionSections as section (section.key)}
+                  {#if (missionFilter === "all" || missionFilter === section.key) && section.items.length > 0}
+                    <section class="mission-section-group" aria-labelledby={`mission-${section.key}-heading`}>
+                      <div class="mission-section-heading">
+                        <h3 id={`mission-${section.key}-heading`} class="mission-group-heading">
+                          {section.key === "limited"
+                            ? t("limited_missions")
+                            : section.key === "daily"
+                              ? t("daily_missions")
+                              : section.key === "weekly"
+                                ? t("weekly_missions")
+                                : t("monthly_missions")}
+                        </h3>
+                        {#if missionResetNote(section.key)}
+                          <p class="mission-reset-note">{missionResetNote(section.key)}</p>
+                        {/if}
                       </div>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-
-              {#if (missionFilter === "all" || missionFilter === "daily") && missionData && missionData.daily.length > 0}
-                <div class="mission-section-group">
-                  <h3 class="mission-group-heading">{t("daily_missions")}</h3>
-                  {#each missionData.daily as m}
-                    <div
-                    class="mission-item-card"
-                    class:claimable={m.status === "achieved"}
-                    role="button"
-                    tabindex="0"
-                    onclick={() => void openMissionDetail(m)}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void openMissionDetail(m);
-                      }
-                    }}
-                  >
-                      <img src={m.icon || "https://pics.dmm.com/digital/gameplayer/common/default.png"} alt={m.title} class="mission-card-thumb" />
-                      <div class="mission-card-content">
-                        <div class="mission-card-title">{m.title}</div>
-                        <div class="mission-reward-line">
-                          <span class="reward-icon">Ⓜ</span> +{m.m_medal}
-                        </div>
-                        <div class="mission-footer-line">
-                          <span class="mission-status-text">{m.achieved}/{m.requested} {t("clear")}</span>
-                          {#if m.expire_at}
-                            <span class="mission-deadline-text">{t("mission_deadline", { date: m.expire_at })}</span>
-                          {/if}
-                        </div>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-
-              {#if (missionFilter === "all" || missionFilter === "weekly") && missionData && missionData.weekly.length > 0}
-                <div class="mission-section-group">
-                  <h3 class="mission-group-heading">{t("weekly_missions")}</h3>
-                  {#each missionData.weekly as m}
-                    <div
-                    class="mission-item-card"
-                    class:claimable={m.status === "achieved"}
-                    role="button"
-                    tabindex="0"
-                    onclick={() => void openMissionDetail(m)}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void openMissionDetail(m);
-                      }
-                    }}
-                  >
-                      <img src={m.icon || "https://pics.dmm.com/digital/gameplayer/common/default.png"} alt={m.title} class="mission-card-thumb" />
-                      <div class="mission-card-content">
-                        <div class="mission-labels-row">
-                          {#if m.labels.includes("lottery")}
-                            <span class="m-badge badge-lottery">{t("lottery")}</span>
-                          {/if}
-                        </div>
-                        <div class="mission-card-title">{m.title}</div>
-                        <div class="mission-reward-line">
-                          <span class="reward-icon">Ⓜ</span> +{m.m_medal}
-                        </div>
-                        <div class="mission-footer-line">
-                          <span class="mission-status-text">{m.achieved}/{m.requested} {t("clear")}</span>
-                          {#if m.expire_at}
-                            <span class="mission-deadline-text">{t("mission_deadline", { date: m.expire_at })}</span>
-                          {/if}
-                        </div>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-
-              {#if (missionFilter === "all" || missionFilter === "monthly") && missionData && missionData.monthly.length > 0}
-                <div class="mission-section-group">
-                  <h3 class="mission-group-heading">{t("monthly_missions")}</h3>
-                  {#each missionData.monthly as m}
-                    <div
-                    class="mission-item-card"
-                    class:claimable={m.status === "achieved"}
-                    role="button"
-                    tabindex="0"
-                    onclick={() => void openMissionDetail(m)}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void openMissionDetail(m);
-                      }
-                    }}
-                  >
-                      <img src={m.icon || "https://pics.dmm.com/digital/gameplayer/common/default.png"} alt={m.title} class="mission-card-thumb" />
-                      <div class="mission-card-content">
-                        <div class="mission-labels-row">
-                          {#if m.labels.includes("lottery")}
-                            <span class="m-badge badge-lottery">{t("lottery")}</span>
-                          {/if}
-                        </div>
-                        <div class="mission-card-title">{m.title}</div>
-                        <div class="mission-reward-line">
-                          <span class="reward-icon">Ⓜ</span> +{m.m_medal}
-                        </div>
-                        <div class="mission-footer-line">
-                          <span class="mission-status-text">{m.achieved}/{m.requested} {t("clear")}</span>
-                          {#if m.expire_at}
-                            <span class="mission-deadline-text">{t("mission_deadline", { date: m.expire_at })}</span>
-                          {/if}
-                        </div>
-                      </div>
-                    </div>
-                  {/each}
-                </div>
+                      {#each section.items as mission (mission.id)}
+                        {@render missionCard(mission)}
+                      {/each}
+                    </section>
+                  {/if}
+                {/each}
+                {#if visibleMissionCount() === 0}
+                  <p class="mission-empty-state">{t("no_active_missions")}</p>
+                {/if}
+              {:else}
+                <p class="mission-empty-state" role="status">{t("loading_2")}</p>
               {/if}
             </div>
 
@@ -460,16 +578,53 @@
               </div>
             </div>
           </div>
+          {#if missionTermsError}
+            <p class="mission-terms-error" role="alert">
+              {t("couldn_t_load_mission_terms", { error: missionTermsError })}
+            </p>
+          {:else if missionTerms?.length}
+            <section class="mission-terms" aria-labelledby="mission-terms-heading">
+              <h2 id="mission-terms-heading">{t("mission_terms")}</h2>
+              {#each missionTerms as term, index}
+                <article class="mission-term">
+                  {#if term.title}
+                    <h3>{term.title}</h3>
+                  {:else}
+                    <h3 class="visually-hidden">{t("mission_note_number", { number: index + 1 })}</h3>
+                  {/if}
+                  {#if term.body}
+                    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                    <div class="mission-term-body" onclick={handleTermsClick}>
+                      {@html sanitizeHtml(term.body)}
+                    </div>
+                  {/if}
+                </article>
+              {/each}
+            </section>
+          {/if}
+          {/if}
         </div>
+        {/if}
       </div>
 
 <style>
-.mission-item-card[role="button"] {
+ .mission-item-card {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
   }
 
-  .mission-item-card[role="button"]:hover {
+  .mission-item-card:hover {
     border-color: var(--dmm-orange);
+  }
+
+  .mission-item-card:focus-visible {
+    outline: 2px solid var(--dmm-info-border);
+    outline-offset: 2px;
   }
 
   .mission-item-card.claimable {
@@ -921,5 +1076,266 @@
   .mh-period {
     font-size: 11px;
     color: var(--dmm-text-muted);
+  }
+
+  .mission-profile-gate,
+  .mission-claim-banner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 20px;
+    margin-bottom: 20px;
+    background: var(--dmm-surface);
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: var(--dmm-radius-card);
+    box-shadow: var(--dmm-shadow-card);
+  }
+
+  .mission-profile-gate {
+    border-left: 4px solid var(--dmm-orange);
+  }
+
+  .mission-profile-icon {
+    display: grid;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    color: var(--dmm-orange-ink);
+    background: var(--dmm-warn-bg);
+    border-radius: 50%;
+  }
+
+  .mission-profile-copy {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mission-profile-copy h2,
+  .mission-terms h2 {
+    margin: 0;
+    color: var(--dmm-text-main);
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .mission-profile-copy p {
+    margin: 5px 0 0;
+    color: var(--dmm-text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .mission-claim-banner {
+    justify-content: space-between;
+    border-left: 4px solid var(--dmm-success-border);
+  }
+
+  .mission-claim-copy {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--dmm-success-text);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  .mission-section-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+
+  .mission-reset-note {
+    margin: 0;
+    color: var(--dmm-text-muted);
+    font-size: 11px;
+  }
+
+  .mission-item-card {
+    appearance: none;
+    border: 1px solid var(--dmm-gray-border);
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+
+  .mission-item-card.claimable {
+    box-shadow: 0 0 0 1px var(--dmm-orange);
+  }
+
+  .mission-item-card.completed {
+    border-color: var(--dmm-success-border);
+  }
+
+  .mission-item-card.locked {
+    cursor: pointer;
+  }
+
+  .mission-card-content {
+    min-width: 0;
+  }
+
+  .mission-labels-row:empty {
+    display: none;
+  }
+
+  .mission-footer-line {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .mission-status-text {
+    font-weight: 700;
+  }
+
+  .mission-status-text.claimable {
+    color: var(--dmm-orange-ink);
+  }
+
+  .mission-status-text.completed {
+    color: var(--dmm-success-text);
+  }
+
+  .mission-status-text.locked {
+    color: var(--dmm-text-muted);
+  }
+
+  .mission-lock-overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--dmm-surface) 64%, transparent);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  .mission-lock-icon {
+    display: grid;
+    width: 52px;
+    height: 52px;
+    place-items: center;
+    color: var(--dmm-text-main);
+    background: var(--dmm-surface);
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: 50%;
+    box-shadow: var(--dmm-shadow-card);
+  }
+
+  .mission-empty-state {
+    padding: 24px;
+    color: var(--dmm-text-muted);
+    text-align: center;
+    background: var(--dmm-surface);
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: var(--dmm-radius-card);
+  }
+
+  .mission-terms {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 24px;
+    padding: 20px;
+    background: var(--dmm-surface);
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: var(--dmm-radius-card);
+  }
+
+  .mission-term {
+    padding-top: 12px;
+    border-top: 1px solid var(--dmm-gray-border);
+  }
+
+  .mission-term h3 {
+    margin: 0 0 6px;
+    color: var(--dmm-text-main);
+    font-size: 12px;
+  }
+
+  .mission-term-body {
+    color: var(--dmm-text-muted);
+    font-size: 11px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+  }
+
+  .mission-term-body :global(a) {
+    color: var(--dmm-blue-text);
+    text-decoration: underline;
+  }
+
+  .mission-term-body :global(p) {
+    margin: 5px 0;
+  }
+
+  .mission-terms-error {
+    color: var(--dmm-danger);
+    font-size: 12px;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (max-width: 760px) {
+    .mission-top-black-banner {
+      padding: 18px 16px 0;
+    }
+
+    .mission-banner-inner {
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .mission-banner-title {
+      font-size: 20px;
+    }
+
+    .mission-balance-badge {
+      gap: 8px;
+      padding: 6px 10px;
+    }
+
+    .mission-subnav {
+      gap: 14px;
+      overflow-x: auto;
+    }
+
+    .mission-content-canvas {
+      padding: 18px 14px 32px;
+    }
+
+    .mission-columns-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mission-profile-gate {
+      flex-wrap: wrap;
+    }
+
+    .mission-profile-gate :global(button) {
+      width: 100%;
+    }
+
+    .mission-item-card {
+      padding: 12px;
+      gap: 12px;
+    }
+
+    .mission-card-thumb {
+      width: 56px;
+      height: 56px;
+    }
   }
 </style>

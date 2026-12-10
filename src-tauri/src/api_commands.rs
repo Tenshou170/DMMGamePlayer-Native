@@ -122,14 +122,11 @@ pub(super) async fn send_mission_user_action(
 #[tauri::command]
 pub(super) async fn claim_mission_reward(
     mission_id: String,
-    is_adult: bool,
     reward_type: dmm_api::MissionRewardType,
     state: State<'_, AppState>,
 ) -> Result<dmm_api::MissionClaimReward, String> {
     let client = state.client.read().await;
-    client
-        .claim_mission_reward(&mission_id, is_adult, reward_type)
-        .await
+    client.claim_mission_reward(&mission_id, reward_type).await
 }
 
 #[tauri::command]
@@ -152,11 +149,10 @@ pub(super) async fn get_mission_catalog_data(
 
 #[tauri::command]
 pub(super) async fn get_mission_terms(
-    is_adult: bool,
     state: State<'_, AppState>,
 ) -> Result<Vec<dmm_api::MissionTermItem>, api_error::ApiError> {
     let client = state.client.read().await;
-    client.get_mission_terms(is_adult).await
+    client.get_mission_terms().await
 }
 
 #[tauri::command]

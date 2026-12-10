@@ -317,8 +317,8 @@ export const api = {
   // missions
   getMissionCatalog: (isAdult: boolean) =>
     invoke<MissionCatalogData>("get_mission_catalog_data", { isAdult }),
-  getMissionTerms: (isAdult: boolean) =>
-    invoke<import("./types").MissionTermItem[]>("get_mission_terms", { isAdult }),
+  getMissionTerms: () =>
+    invoke<import("./types").MissionTermItem[]>("get_mission_terms"),
   getMissionDetail: (missionId: string, isAdult: boolean) =>
     invoke<MissionDetail>("get_mission_detail", { missionId, isAdult }),
   getMissionCatalogDetail: (missionId: string, isAdult: boolean) =>
@@ -326,8 +326,8 @@ export const api = {
   sendMissionUserAction: (actionId: string | number, actionKey: string) =>
     invoke<void>("send_mission_user_action", { actionId, actionKey }),
   /** 受取 — account-changing, so it only runs from the mission sheet's button. */
-  claimMissionReward: (missionId: string, isAdult: boolean, rewardType: MissionRewardType) =>
-    invoke<MissionClaimReward>("claim_mission_reward", { missionId, isAdult, rewardType }),
+  claimMissionReward: (missionId: string, rewardType: MissionRewardType) =>
+    invoke<MissionClaimReward>("claim_mission_reward", { missionId, rewardType }),
   claimMissionCatalogRewards: (isAdult: boolean) =>
     invoke<MissionClaimReward>("claim_mission_catalog_rewards", { isAdult }),
 

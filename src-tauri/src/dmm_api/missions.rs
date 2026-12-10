@@ -12,6 +12,14 @@ fn parse_mission_detail(
     data: &serde_json::Value,
     reward_type: MissionRewardType,
 ) -> Result<MissionDetail, String> {
+    parse_mission_detail_at(data, reward_type, 0)
+}
+
+fn parse_mission_detail_at(
+    data: &serde_json::Value,
+    reward_type: MissionRewardType,
+    depth: usize,
+) -> Result<MissionDetail, String> {
     let objective = data
         .get("objective")
         .or_else(|| data.get("progress"))
@@ -33,34 +41,95 @@ fn parse_mission_detail(
             quantity["dmmPoint"].as_u64().unwrap_or(0) as u32,
             quantity["grPoint"].as_u64().unwrap_or(0) as u32,
         )
-    } else if reward["type"].as_str() == Some("mMedal") {
-        (reward["quantity"].as_u64().unwrap_or(0) as u32, 0, 0)
+    } else if let Some(reward_type) = reward["type"].as_str() {
+        let quantity = reward["quantity"].as_u64().unwrap_or(0) as u32;
+        match reward_type {
+            "mMedal" => (quantity, 0, 0),
+            "dmmPoint" => (0, quantity, 0),
+            "grPoint" => (0, 0, quantity),
+            _ => (0, 0, 0),
+        }
     } else {
         (0, 0, 0)
     };
 
     let status = data["status"].as_str().unwrap_or("progressing").to_string();
+    let is_locked =
+        status.eq_ignore_ascii_case("preparation") || status.eq_ignore_ascii_case("locked");
     let expire_at = data["closedAt"]
         .as_i64()
         .and_then(format_mission_expiration);
-    let link = data["link"]
-        .as_object()
-        .and_then(|l| l["url"].as_str())
-        .or_else(|| data["link"].as_str())
+    let action_button = data.get("actionButton").filter(|value| !value.is_null());
+    let button_link = action_button
+        .and_then(|button| button.get("link"))
+        .filter(|value| !value.is_null());
+    let link = data
+        .get("link")
+        .filter(|value| !value.is_null())
+        .or(button_link)
+        .and_then(|value| {
+            value
+                .as_object()
+                .and_then(|link| link.get("url"))
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| value.as_str())
+        })
         .map(String::from);
     let action = parse_mission_user_action(data)?;
+    let related_apps = data["applications"]
+        .as_array()
+        .map(|applications| {
+            applications
+                .iter()
+                .map(|application| {
+                    let link = application
+                        .get("link")
+                        .and_then(|value| {
+                            value
+                                .get("url")
+                                .and_then(serde_json::Value::as_str)
+                                .or_else(|| value.as_str())
+                        })
+                        .map(String::from);
+                    let product_id =
+                        application["productId"]
+                            .as_str()
+                            .map(String::from)
+                            .or_else(|| {
+                                link.as_deref()
+                                    .and_then(|url| url.rsplit('/').find(|part| !part.is_empty()))
+                                    .map(String::from)
+                            });
+                    MissionRelatedApp {
+                        title: application["title"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        icon: media_url(
+                            application["icon"]
+                                .as_str()
+                                .or_else(|| application["thumbnailUrl"].as_str()),
+                        ),
+                        link,
+                        product_id,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let steps = data["steps"].as_array();
     let nested_missions = steps.or_else(|| data["missions"].as_array());
-    let nested_reward_type = if steps.is_some() {
-        MissionRewardType::Catalog
-    } else {
-        MissionRewardType::Mission
-    };
+    let nested_reward_type =
+        if steps.is_some() || (depth == 0 && reward_type == MissionRewardType::Catalog) {
+            MissionRewardType::Catalog
+        } else {
+            MissionRewardType::Mission
+        };
     let missions = nested_missions
         .map(|items| {
             items
                 .iter()
-                .map(|item| parse_mission_detail(item, nested_reward_type))
+                .map(|item| parse_mission_detail_at(item, nested_reward_type, depth + 1))
                 .collect()
         })
         .transpose()?
@@ -89,6 +158,7 @@ fn parse_mission_detail(
         ),
         link,
         action,
+        related_apps,
         requested: objective["requested"].as_u64().unwrap_or(0) as u32,
         achieved: objective["achieved"].as_u64().unwrap_or(0) as u32,
         m_medal,
@@ -96,7 +166,9 @@ fn parse_mission_detail(
         gr_point,
         expire_at,
         is_button_visible: data["isButtonVisible"].as_bool().unwrap_or(false),
-        is_claimable: status == "achieved",
+        is_locked,
+        show_reward_bulk_claim_banner: reward_summary["isAchieved"].as_bool().unwrap_or(false),
+        is_claimable: status.eq_ignore_ascii_case("achieved") && !is_locked,
         reward_type,
         missions,
     })
@@ -317,7 +389,6 @@ impl DmmClient {
     pub async fn claim_mission_reward(
         &self,
         mission_id: &str,
-        is_adult: bool,
         reward_type: MissionRewardType,
     ) -> Result<MissionClaimReward, String> {
         let token = self.session.access_token.as_ref().ok_or("not_logged_in")?;
@@ -335,7 +406,7 @@ impl DmmClient {
             .header("Client-version", &self.version)
             .header("User-Agent", &self.user_agent)
             .header("Cookie", "age_check_done=1")
-            .json(&serde_json::json!({ "mission_id": mission_id, "is_adult": is_adult }))
+            .json(&serde_json::json!({ "mission_id": mission_id }))
             .send()
             .await
             .map_err(|e| e.to_string())?;
@@ -351,18 +422,30 @@ impl DmmClient {
 
         let data = &res["data"];
         let reward = &data["reward"];
-        let quantity = if reward["quantity"].is_object() {
-            &reward["quantity"]
-        } else {
-            data
-        };
-        let (m_medal, dmm_point, gr_point) = if reward["type"].as_str() == Some("mMedal") {
-            (reward["quantity"].as_u64().unwrap_or(0) as u32, 0, 0)
-        } else {
+        let (m_medal, dmm_point, gr_point) = if reward["quantity"].is_object() {
+            let quantity = &reward["quantity"];
             (
                 quantity["mMedal"].as_u64().unwrap_or(0) as u32,
                 quantity["dmmPoint"].as_u64().unwrap_or(0) as u32,
                 quantity["grPoint"].as_u64().unwrap_or(0) as u32,
+            )
+        } else if let Some(reward_type) = reward["type"].as_str() {
+            let quantity = reward["quantity"].as_u64().unwrap_or(0) as u32;
+            match reward_type {
+                "mMedal" => (quantity, 0, 0),
+                "dmmPoint" => (0, quantity, 0),
+                "grPoint" => (0, 0, quantity),
+                _ => (
+                    data["mMedal"].as_u64().unwrap_or(0) as u32,
+                    data["dmmPoint"].as_u64().unwrap_or(0) as u32,
+                    data["grPoint"].as_u64().unwrap_or(0) as u32,
+                ),
+            }
+        } else {
+            (
+                data["mMedal"].as_u64().unwrap_or(0) as u32,
+                data["dmmPoint"].as_u64().unwrap_or(0) as u32,
+                data["grPoint"].as_u64().unwrap_or(0) as u32,
             )
         };
         Ok(MissionClaimReward {
@@ -418,12 +501,10 @@ impl DmmClient {
     }
 
     /// `/v5/mission/terms` — Mission terms /注意事項 items.
-    pub async fn get_mission_terms(
-        &self,
-        is_adult: bool,
-    ) -> Result<Vec<MissionTermItem>, ApiError> {
-        let body = serde_json::json!({ "is_adult": is_adult });
-        let data = self.post_v5("/v5/mission/terms", body).await?;
+    pub async fn get_mission_terms(&self) -> Result<Vec<MissionTermItem>, ApiError> {
+        let data = self
+            .post_v5("/v5/mission/terms", serde_json::json!({}))
+            .await?;
         let mut out = Vec::new();
         if let Some(items) = data["items"].as_array() {
             for item in items {
@@ -604,7 +685,9 @@ mod tests {
                     "missions": [{
                         "missionId": "mission-card",
                         "missionTitle": "Mission card",
-                        "status": "achieved",
+                        "status": "preparation",
+                        "link": { "url": "https://example.test/mission" },
+                        "action": { "id": 42, "key": "challenge" },
                         "progress": { "requested": 1, "achieved": 1 }
                     }]
                 }]
@@ -613,6 +696,7 @@ mod tests {
         )
         .unwrap();
 
+        assert!(!detail.is_locked);
         assert_eq!(detail.missions[0].id, "step-group");
         assert_eq!(detail.missions[0].reward_type, MissionRewardType::Catalog);
         assert_eq!(detail.missions[0].achieved, 2);
@@ -621,5 +705,73 @@ mod tests {
             detail.missions[0].missions[0].reward_type,
             MissionRewardType::Mission
         );
+        assert!(detail.missions[0].missions[0].is_locked);
+        assert!(!detail.missions[0].missions[0].is_claimable);
+        assert_eq!(
+            detail.missions[0].missions[0].link.as_deref(),
+            Some("https://example.test/mission")
+        );
+        assert_eq!(
+            detail.missions[0].missions[0].action.as_ref(),
+            Some(&MissionUserAction {
+                id: serde_json::json!(42),
+                action_key: "challenge".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn catalog_detail_parses_official_step_and_application_shape() {
+        let detail = parse_mission_detail(
+            &serde_json::json!({
+                "id": "catalog-root",
+                "title": "Catalog mission",
+                "status": "progressing",
+                "rewardSummary": {
+                    "isAchieved": true,
+                    "quantity": { "mMedal": 20 }
+                },
+                "applications": [{
+                    "title": "Related game",
+                    "icon": "//cdn.example.test/game.png",
+                    "link": { "url": "https://games.example.test/app/product-id" }
+                }],
+                "missions": [{
+                    "id": "step-group",
+                    "title": "First step",
+                    "status": "progressing",
+                    "objective": { "requested": 1, "achieved": 0 },
+                    "reward": { "type": "mMedal", "quantity": 20 },
+                    "missions": [{
+                        "missionId": "step-mission",
+                        "missionTitle": "Play the related game",
+                        "status": "progressing",
+                        "objective": { "requested": 1, "achieved": 0 },
+                        "reward": { "type": "dmmPoint", "quantity": 5 }
+                    }]
+                }]
+            }),
+            MissionRewardType::Catalog,
+        )
+        .unwrap();
+
+        assert_eq!(detail.related_apps.len(), 1);
+        assert!(detail.show_reward_bulk_claim_banner);
+        assert_eq!(detail.related_apps[0].title, "Related game");
+        assert_eq!(
+            detail.related_apps[0].icon.as_deref(),
+            Some("https://cdn.example.test/game.png")
+        );
+        assert_eq!(
+            detail.related_apps[0].product_id.as_deref(),
+            Some("product-id")
+        );
+        assert_eq!(detail.missions[0].reward_type, MissionRewardType::Catalog);
+        assert_eq!(detail.missions[0].m_medal, 20);
+        assert_eq!(
+            detail.missions[0].missions[0].reward_type,
+            MissionRewardType::Mission
+        );
+        assert_eq!(detail.missions[0].missions[0].dmm_point, 5);
     }
 }

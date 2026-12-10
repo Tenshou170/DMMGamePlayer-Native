@@ -35,6 +35,14 @@ pub enum MissionRewardType {
     Catalog,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionRelatedApp {
+    pub title: String,
+    pub icon: Option<String>,
+    pub link: Option<String>,
+    pub product_id: Option<String>,
+}
+
 /// Standard mission or step-up catalog detail; `reward_type` selects its award route.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionDetail {
@@ -48,6 +56,7 @@ pub struct MissionDetail {
     pub icon: Option<String>,
     pub link: Option<String>,
     pub action: Option<MissionUserAction>,
+    pub related_apps: Vec<MissionRelatedApp>,
     pub requested: u32,
     pub achieved: u32,
     pub m_medal: u32,
@@ -55,6 +64,8 @@ pub struct MissionDetail {
     pub gr_point: u32,
     pub expire_at: Option<String>,
     pub is_button_visible: bool,
+    pub is_locked: bool,
+    pub show_reward_bulk_claim_banner: bool,
     /// `status == "achieved"`; the sheet only offers 受取 then.
     pub is_claimable: bool,
     pub reward_type: MissionRewardType,

@@ -81,6 +81,7 @@
     MissionDetail,
     MissionHeadline,
     MissionItem,
+    MissionTermItem,
     ActivationConfirm,
     GameShortcutState,
     MissionProgressions,
@@ -213,17 +214,26 @@
   let subscriptionLoading = $state<boolean>(false);
   let subscriptionError = $state<string | null>(null);
   let missionData = $state<MissionCatalogData | null>(null);
+  let missionTerms = $state<MissionTermItem[] | null>(null);
+  let missionTermsError = $state<string | null>(null);
   let maintenanceVisible = $state(false);
   /** Mission details use `/v5/mission/mission`; catalog detail is reserved for step-up groups. */
   let missionDetail = $state<MissionDetail | null>(null);
   let missionDetailLoading = $state<boolean>(false);
   let missionDetailError = $state<string | null>(null);
+  let missionDetailPanel = $state<MissionDetail | null>(null);
+  let missionDetailPanelOpen = $state(false);
+  let missionDetailPanelLoading = $state(false);
+  let missionDetailPanelError = $state<string | null>(null);
+  let missionDetailRequestSeq = 0;
+  let missionDetailPanelRequestSeq = 0;
   let missionClaiming = $state<boolean>(false);
   let missionChallenging = $state<boolean>(false);
   let missionClaimAll = $state<boolean>(false);
   let userRank = $state<UserRankInfo | null>(null);
   let missionHeadline = $state<MissionHeadline | null>(null);
   let missionFilter = $state<"all" | "limited" | "daily" | "weekly" | "monthly">("all");
+  let missionTermsRequestSeq = 0;
 
   $effect(() => {
     if (typeof window === "undefined") return;
@@ -2092,6 +2102,21 @@
       console.error("Error loading mission catalog:", e);
       noteApiFailure(e, targetAdult);
     }
+    const termsRequestSeq = ++missionTermsRequestSeq;
+    try {
+      const terms = await api.getMissionTerms();
+      if (termsRequestSeq === missionTermsRequestSeq && isAdultMode === targetAdult) {
+        missionTerms = terms;
+        missionTermsError = null;
+      }
+    } catch (e) {
+      console.error("Error loading mission terms:", e);
+      noteApiFailure(e, targetAdult);
+      if (termsRequestSeq === missionTermsRequestSeq && isAdultMode === targetAdult) {
+        missionTerms = null;
+        missionTermsError = formatApiError(e);
+      }
+    }
     await loadMissionHeadline(targetAdult);
   }
 
@@ -2333,20 +2358,58 @@
     }
   }
 
-  /**
-   * Mission detail sheet: the official client routes /mission/detail here, so the card opens a
-   * sheet with the description, notes and 受取 instead of leaving the list.
-   */
-  async function openMissionDetail(mission: { id: string }) {
+  /** Standard mission details use a modal; catalog/step-up details use the in-page panel. */
+  async function openMissionDetail(mission: { id: string; labels?: string[] }) {
+    const rewardType = mission.labels?.includes("stepup") ? "catalog" : "mission";
+    let requestSeq: number;
+    if (rewardType === "catalog") {
+      closeMissionDetail();
+      requestSeq = ++missionDetailPanelRequestSeq;
+      missionDetailPanel = null;
+      missionDetailPanelOpen = true;
+      missionDetailPanelError = null;
+      missionDetailPanelLoading = true;
+    } else {
+      closeMissionDetailPanel();
+      requestSeq = ++missionDetailRequestSeq;
+      missionDetail = null;
+      missionDetailError = null;
+      missionDetailLoading = true;
+    }
+    try {
+      const detail = await fetchMissionDetail(mission.id, rewardType);
+      if (rewardType === "catalog" && requestSeq === missionDetailPanelRequestSeq) {
+        missionDetailPanel = detail;
+      } else if (rewardType === "mission" && requestSeq === missionDetailRequestSeq) {
+        missionDetail = detail;
+      }
+    } catch (e) {
+      if (rewardType === "catalog" && requestSeq === missionDetailPanelRequestSeq) {
+        missionDetailPanelError = formatApiError(e);
+      } else if (rewardType === "mission" && requestSeq === missionDetailRequestSeq) {
+        missionDetailError = formatApiError(e);
+      }
+    } finally {
+      if (rewardType === "catalog" && requestSeq === missionDetailPanelRequestSeq) {
+        missionDetailPanelLoading = false;
+      } else if (rewardType === "mission" && requestSeq === missionDetailRequestSeq) {
+        missionDetailLoading = false;
+      }
+    }
+  }
+
+  async function openMissionStepDetail(mission: MissionDetail) {
+    const requestSeq = ++missionDetailRequestSeq;
     missionDetail = null;
     missionDetailError = null;
     missionDetailLoading = true;
     try {
-      missionDetail = await api.getMissionDetail(mission.id, isAdultMode);
+      const detail = await fetchMissionDetail(mission.id, mission.reward_type);
+      if (requestSeq === missionDetailRequestSeq) missionDetail = detail;
     } catch (e) {
-      missionDetailError = formatApiError(e);
+      if (requestSeq === missionDetailRequestSeq) missionDetailError = formatApiError(e);
     } finally {
-      missionDetailLoading = false;
+      if (requestSeq === missionDetailRequestSeq) missionDetailLoading = false;
     }
   }
 
@@ -2357,27 +2420,80 @@
   }
 
   function closeMissionDetail() {
+    missionDetailRequestSeq += 1;
     missionDetail = null;
     missionDetailError = null;
     missionDetailLoading = false;
   }
 
+  function closeMissionDetailPanel() {
+    missionDetailPanelRequestSeq += 1;
+    missionDetailPanel = null;
+    missionDetailPanelOpen = false;
+    missionDetailPanelLoading = false;
+    missionDetailPanelError = null;
+  }
+
   async function challengeMission(mission: MissionDetail) {
-    if (!mission.is_button_visible || !mission.link || missionChallenging) return;
-    const activeDetail = missionDetail;
+    if (!mission.is_button_visible || !mission.link || mission.is_locked || missionChallenging) return;
+    const activeModalDetail = missionDetail;
+    const activePanelDetail = missionDetailPanel;
+    const activeModalRequestSeq = missionDetailRequestSeq;
+    const activePanelRequestSeq = missionDetailPanelRequestSeq;
     missionChallenging = true;
     missionDetailError = null;
+    missionDetailPanelError = null;
     void openExternalUrl(mission.link);
     try {
       if (mission.action) {
         await api.sendMissionUserAction(mission.action.id, mission.action.action_key);
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      if (activeDetail && missionDetail?.id === activeDetail.id) {
-        missionDetail = await fetchMissionDetail(activeDetail.id, activeDetail.reward_type);
+      if (
+        activeModalDetail &&
+        missionDetail?.id === activeModalDetail.id &&
+        missionDetailRequestSeq === activeModalRequestSeq
+      ) {
+        const detail = await fetchMissionDetail(activeModalDetail.id, activeModalDetail.reward_type);
+        if (missionDetailRequestSeq === activeModalRequestSeq && missionDetail?.id === detail.id) {
+          missionDetail = detail;
+        }
+      }
+      if (
+        activePanelDetail &&
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activePanelDetail.id &&
+        missionDetailPanelRequestSeq === activePanelRequestSeq
+      ) {
+        const detail = await fetchMissionDetail(
+          activePanelDetail.id,
+          activePanelDetail.reward_type,
+        );
+        if (
+          missionDetailPanelRequestSeq === activePanelRequestSeq &&
+          missionDetailPanelOpen &&
+          missionDetailPanel?.id === detail.id
+        ) {
+          missionDetailPanel = detail;
+        }
       }
     } catch (e) {
-      missionDetailError = formatApiError(e);
+      const error = formatApiError(e);
+      if (
+        activeModalDetail &&
+        missionDetail?.id === activeModalDetail.id &&
+        missionDetailRequestSeq === activeModalRequestSeq
+      ) {
+        missionDetailError = error;
+      }
+      if (
+        activePanelDetail &&
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activePanelDetail.id &&
+        missionDetailPanelRequestSeq === activePanelRequestSeq
+      ) {
+        missionDetailPanelError = error;
+      }
     } finally {
       missionChallenging = false;
     }
@@ -2411,23 +2527,66 @@
 
   /** 受取 — account-changing, so only from an explicit mission button. */
   async function claimMissionReward(mission: MissionDetail) {
-    if (!mission.is_claimable || missionClaiming) return;
-    const activeDetail = missionDetail;
+    if (!mission.is_claimable || mission.is_locked || missionClaiming) return;
+    const activeModalDetail = missionDetail;
+    const activePanelDetail = missionDetailPanel;
+    const activeModalRequestSeq = missionDetailRequestSeq;
+    const activePanelRequestSeq = missionDetailPanelRequestSeq;
     missionClaiming = true;
     missionDetailError = null;
+    missionDetailPanelError = null;
     try {
       const reward: MissionClaimReward = await api.claimMissionReward(
         mission.id,
-        isAdultMode,
         mission.reward_type,
       );
       setStatus(missionRewardStatus(reward));
-      if (activeDetail) {
-        missionDetail = await fetchMissionDetail(activeDetail.id, activeDetail.reward_type);
+      if (
+        activeModalDetail &&
+        missionDetail?.id === activeModalDetail.id &&
+        missionDetailRequestSeq === activeModalRequestSeq
+      ) {
+        const detail = await fetchMissionDetail(activeModalDetail.id, activeModalDetail.reward_type);
+        if (missionDetailRequestSeq === activeModalRequestSeq && missionDetail?.id === detail.id) {
+          missionDetail = detail;
+        }
+      }
+      if (
+        activePanelDetail &&
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activePanelDetail.id &&
+        missionDetailPanelRequestSeq === activePanelRequestSeq
+      ) {
+        const detail = await fetchMissionDetail(
+          activePanelDetail.id,
+          activePanelDetail.reward_type,
+        );
+        if (
+          missionDetailPanelRequestSeq === activePanelRequestSeq &&
+          missionDetailPanelOpen &&
+          missionDetailPanel?.id === detail.id
+        ) {
+          missionDetailPanel = detail;
+        }
       }
       await loadMissionContent(isAdultMode);
     } catch (e) {
-      missionDetailError = formatApiError(e);
+      const error = formatApiError(e);
+      if (
+        activeModalDetail &&
+        missionDetail?.id === activeModalDetail.id &&
+        missionDetailRequestSeq === activeModalRequestSeq
+      ) {
+        missionDetailError = error;
+      }
+      if (
+        activePanelDetail &&
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activePanelDetail.id &&
+        missionDetailPanelRequestSeq === activePanelRequestSeq
+      ) {
+        missionDetailPanelError = error;
+      }
     } finally {
       missionClaiming = false;
     }
@@ -2446,6 +2605,43 @@
       await loadMissionContent(isAdultMode);
     } catch (e) {
       setStatus(formatApiError(e));
+    } finally {
+      missionClaimAll = false;
+    }
+  }
+
+  async function claimMissionPanelRewards() {
+    const activeDetail = missionDetailPanel;
+    if (!activeDetail?.show_reward_bulk_claim_banner || missionClaimAll) return;
+    const requestSeq = missionDetailPanelRequestSeq;
+    missionClaimAll = true;
+    missionDetailPanelError = null;
+    try {
+      const reward = await api.claimMissionReward(activeDetail.id, "catalog");
+      setStatus(missionRewardStatus(reward));
+      if (
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activeDetail.id &&
+        missionDetailPanelRequestSeq === requestSeq
+      ) {
+        const detail = await fetchMissionDetail(activeDetail.id, "catalog");
+        if (
+          missionDetailPanelOpen &&
+          missionDetailPanel?.id === detail.id &&
+          missionDetailPanelRequestSeq === requestSeq
+        ) {
+          missionDetailPanel = detail;
+        }
+      }
+      await loadMissionContent(isAdultMode);
+    } catch (e) {
+      if (
+        missionDetailPanelOpen &&
+        missionDetailPanel?.id === activeDetail.id &&
+        missionDetailPanelRequestSeq === requestSeq
+      ) {
+        missionDetailPanelError = formatApiError(e);
+      }
     } finally {
       missionClaimAll = false;
     }
@@ -2786,6 +2982,7 @@
     missionData = null;
     missionDetail = null;
     missionDetailError = null;
+    closeMissionDetailPanel();
     missionHeadline = null;
     missionProgressions = null;
     userRank = null;
@@ -4600,13 +4797,36 @@
       <MissionPage
         missionData={missionData}
         missionHeadline={missionHeadline}
+        {missionTerms}
+        {missionTermsError}
+        detailPanel={missionDetailPanel}
+        detailPanelOpen={missionDetailPanelOpen}
+        detailPanelLoading={missionDetailPanelLoading}
+        detailPanelError={missionDetailPanelError}
         isAdultMode={isAdultMode}
         bind:missionFilter
         setAdultMode={setAdultMode}
+        profileRegistered={userSession.is_profile_registered ?? false}
+        profileRegistrationUrl={missionProfileRegistrationUrl()}
         openMissionDetail={openMissionDetail}
+        openStepDetail={openMissionStepDetail}
+        onChallenge={(step) => void challengeMission(step)}
+        onClaim={(step) => void claimMissionReward(step)}
+        onBackFromDetail={closeMissionDetailPanel}
+        challenging={missionChallenging}
+        claiming={missionClaiming}
+        openMissionLink={openDmmLink}
         openExternalUrl={openExternalUrl}
         missionUrl={missionUrl}
         supportUrl={supportUrl}
+        canClaimAll={Boolean(
+          missionData &&
+            [...missionData.limited, ...missionData.daily, ...missionData.weekly, ...missionData.monthly]
+              .some((mission) => mission.status === "achieved")
+        )}
+        claimingAll={missionClaimAll}
+        onClaimAll={claimAllMissionRewards}
+        onClaimDetailRewards={claimMissionPanelRewards}
       />
     {/if}
     </div>
@@ -4748,6 +4968,7 @@
       onChallenge={(step) => void challengeMission(step)}
       onClaim={(step) => void claimMissionReward(step)}
       onClaimCurrent={() => void claimCurrentMissionReward()}
+      onOpenDetails={openMissionStepDetail}
       onOpenLink={(url) => void openDmmLink(url)}
     />
   {/if}

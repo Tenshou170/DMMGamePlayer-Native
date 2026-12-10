@@ -4,8 +4,8 @@ const API_BASE: &str = "https://apidgp-gameplayer.games.dmm.com";
 /// Notification/WS service. It answers plain HTTP too, but only with the
 /// `service_token` JWT from /v5/userinfo passed as `token` in the body.
 const WS_API_BASE: &str = "https://api-wsdgp.games.dmm.com";
-const DEFAULT_CLIENT_VERSION: &str = "5.5.28";
-/// Electron build the official 5.5.27 installer ships (Chromium 156 / Electron 45.3.3).
+const DEFAULT_CLIENT_VERSION: &str = "5.5.29";
+/// Electron/Chromium versions used in the official client-compatible User-Agent.
 const CLIENT_ELECTRON_VERSION: &str = "45.3.3";
 
 pub mod types;
@@ -54,7 +54,14 @@ fn mission_reward_partially_failed(response: &serde_json::Value) -> bool {
 fn parse_mission_user_action(
     data: &serde_json::Value,
 ) -> Result<Option<MissionUserAction>, String> {
-    match data.get("action") {
+    let action = data
+        .get("action")
+        .filter(|value| !value.is_null())
+        .or_else(|| {
+            data.get("actionButton")
+                .and_then(|button| button.get("action"))
+        });
+    match action {
         None | Some(serde_json::Value::Null) => Ok(None),
         Some(action) => {
             let id = action
@@ -62,8 +69,11 @@ fn parse_mission_user_action(
                 .filter(|id| id.is_string() || id.is_number())
                 .cloned()
                 .ok_or_else(|| local_error("the_mission_action_response_was_invalid", &[]))?;
-            let action_key = action["actionKey"]
-                .as_str()
+            let action_key = action
+                .get("key")
+                .or_else(|| action.get("actionKey"))
+                .or_else(|| action.get("action_key"))
+                .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| local_error("the_mission_action_response_was_invalid", &[]))?
                 .to_string();
             Ok(Some(MissionUserAction { id, action_key }))
@@ -399,6 +409,38 @@ mod mission_user_action_tests {
 
         assert_eq!(
             parse_mission_user_action(&data).expect("valid action"),
+            Some(MissionUserAction {
+                id: serde_json::json!(42),
+                action_key: "challenge".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn reads_challenge_action_from_action_button() {
+        let data = serde_json::json!({
+            "actionButton": {
+                "action": { "id": "42", "actionKey": "challenge" }
+            }
+        });
+
+        assert_eq!(
+            parse_mission_user_action(&data).expect("valid action button"),
+            Some(MissionUserAction {
+                id: serde_json::json!("42"),
+                action_key: "challenge".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn parses_official_raw_action_key() {
+        let data = serde_json::json!({
+            "action": { "id": 42, "key": "challenge" }
+        });
+
+        assert_eq!(
+            parse_mission_user_action(&data).expect("valid official action"),
             Some(MissionUserAction {
                 id: serde_json::json!(42),
                 action_key: "challenge".to_string(),

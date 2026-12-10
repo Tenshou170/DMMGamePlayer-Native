@@ -56,6 +56,13 @@ export interface MissionUserAction {
   action_key: string;
 }
 
+export interface MissionRelatedApp {
+  title: string;
+  icon: string | null;
+  link: string | null;
+  product_id: string | null;
+}
+
 export type MissionRewardType = "mission" | "catalog";
 
 /** Standard mission or step-up catalog detail. */
@@ -70,6 +77,7 @@ export interface MissionDetail {
   icon: string | null;
   link: string | null;
   action: MissionUserAction | null;
+  related_apps: MissionRelatedApp[];
   requested: number;
   achieved: number;
   m_medal: number;
@@ -77,6 +85,8 @@ export interface MissionDetail {
   gr_point: number;
   expire_at: string | null;
   is_button_visible: boolean;
+  is_locked: boolean;
+  show_reward_bulk_claim_banner: boolean;
   is_claimable: boolean;
   reward_type: MissionRewardType;
   missions: MissionDetail[];
