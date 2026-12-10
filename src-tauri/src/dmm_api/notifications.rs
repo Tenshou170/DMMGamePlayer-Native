@@ -257,7 +257,16 @@ impl DmmClient {
     /// The official client also has a mass call (`/updateUserNotificationMass`), but over
     /// plain HTTP it answers `{"message":"System Error"}` for every body, while the single
     /// call answers `Updated N records`. One request per id is therefore the working path.
+    /// Retry an individual failure once and continue so one bad response cannot stop the batch.
     pub async fn mark_notifications_read(&mut self, ids: &[u64]) -> Result<u32, String> {
+        self.mark_notifications_read_at(ids, WS_API_BASE).await
+    }
+
+    async fn mark_notifications_read_at(
+        &mut self,
+        ids: &[u64],
+        api_base: &str,
+    ) -> Result<u32, String> {
         if ids.is_empty() {
             return Ok(0);
         }
@@ -271,43 +280,160 @@ impl DmmClient {
             .ok_or("no_service_token")?;
 
         let mut marked = 0;
+        let mut errors = Vec::new();
         for id in ids {
-            let resp = self
-                .http
-                .post(format!("{}/updateUserNotification", WS_API_BASE))
-                .header("Client-App", "DMMGamePlayer5")
-                .header("Client-version", &self.version)
-                .header("User-Agent", &self.user_agent)
-                .header("Cookie", "age_check_done=1")
-                .json(&serde_json::json!({
-                    "action": "VIEWED",
-                    "notificationId": id,
-                    "token": token,
-                }))
-                .send()
+            match self
+                .mark_notification_read_request(*id, &token, api_base)
                 .await
-                .map_err(|e| e.to_string())?;
-            if !resp.status().is_success() {
+            {
+                Ok(updated) => marked += updated,
+                Err(first_error) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    match self
+                        .mark_notification_read_request(*id, &token, api_base)
+                        .await
+                    {
+                        Ok(updated) => marked += updated,
+                        Err(retry_error) => {
+                            errors.push(format!("{id}: {first_error}; retry failed: {retry_error}"))
+                        }
+                    }
+                }
+            }
+        }
+
+        if !errors.is_empty() {
+            log::warn!(
+                "Could not mark {} notification(s) as read: {}",
+                errors.len(),
+                errors.join("; ")
+            );
+            if marked == 0 {
                 return Err(local_error(
-                    "couldn_t_mark_notification_as_read_http",
-                    &[("status", resp.status().as_u16().to_string())],
+                    "couldn_t_mark_notification_as_read",
+                    &[("detail", errors.join("; "))],
                 ));
             }
-            let res: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-            let message = res["message"].as_str().unwrap_or_default();
-            let updated = message
-                .strip_prefix("Updated ")
-                .and_then(|rest| rest.split_whitespace().next())
-                .filter(|_| message.ends_with(" records"))
-                .and_then(|count| count.parse::<u32>().ok())
-                .ok_or_else(|| {
-                    local_error(
-                        "couldn_t_mark_notification_as_read",
-                        &[("detail", message.to_string())],
-                    )
-                })?;
-            marked += updated;
         }
         Ok(marked)
+    }
+
+    async fn mark_notification_read_request(
+        &self,
+        id: u64,
+        token: &str,
+        api_base: &str,
+    ) -> Result<u32, String> {
+        let resp = self
+            .http
+            .post(format!("{api_base}/updateUserNotification"))
+            .header("Client-App", "DMMGamePlayer5")
+            .header("Client-version", &self.version)
+            .header("User-Agent", &self.user_agent)
+            .header("Cookie", "age_check_done=1")
+            .json(&serde_json::json!({
+                "action": "VIEWED",
+                "notificationId": id,
+                "token": token,
+            }))
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+        if !resp.status().is_success() {
+            return Err(local_error(
+                "couldn_t_mark_notification_as_read_http",
+                &[("status", resp.status().as_u16().to_string())],
+            ));
+        }
+        let res: serde_json::Value = resp.json().await.map_err(|error| error.to_string())?;
+        let message = res["message"].as_str().unwrap_or_default();
+        message
+            .strip_prefix("Updated ")
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|_| message.ends_with(" records"))
+            .and_then(|count| count.parse::<u32>().ok())
+            .ok_or_else(|| {
+                local_error(
+                    "couldn_t_mark_notification_as_read",
+                    &[("detail", message.to_string())],
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+    };
+
+    async fn read_http_request(stream: &mut TcpStream) -> String {
+        let mut request = Vec::new();
+        loop {
+            let mut chunk = [0; 1024];
+            let size = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(size, 0, "client closed before sending the full request");
+            request.extend_from_slice(&chunk[..size]);
+            let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
+            else {
+                continue;
+            };
+            let header_end = header_end + 4;
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if request.len() >= header_end + content_length {
+                return String::from_utf8(request).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn mark_all_retries_a_failed_notification_and_continues_the_batch() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let responses = [
+                r#"{"message":"System Error"}"#,
+                r#"{"message":"Updated 1 records"}"#,
+                r#"{"message":"Updated 1 records"}"#,
+                r#"{"message":"Updated 1 records"}"#,
+            ];
+            let mut requests = Vec::new();
+            for body in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                requests.push(read_http_request(&mut stream).await);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+
+        let mut client = DmmClient::new();
+        client.session.service_token = Some("test-token".into());
+        let marked = client
+            .mark_notifications_read_at(&[101, 202, 303], &format!("http://{address}"))
+            .await
+            .unwrap();
+        let requests = server.await.unwrap();
+
+        assert_eq!(marked, 3);
+        assert_eq!(requests.len(), 4);
+        assert!(requests[0].contains(r#""notificationId":101"#));
+        assert!(requests[1].contains(r#""notificationId":101"#));
+        assert!(requests[2].contains(r#""notificationId":202"#));
+        assert!(requests[3].contains(r#""notificationId":303"#));
     }
 }

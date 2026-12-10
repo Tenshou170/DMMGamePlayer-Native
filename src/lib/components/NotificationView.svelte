@@ -29,11 +29,12 @@
     /** Marks one entry read on DMM (`/updateUserNotification`); only ever a user click. */
     onRead: (id: number) => void;
     /** Marks the unread entries read with the same per-id endpoint. */
-    onReadAll: (ids: number[]) => void;
+    onReadAll: (ids: number[]) => Promise<void>;
     onOpenLink: (link: string, title?: string | null, image?: string | null) => void;
   } = $props();
 
   let filter = $state<"all" | "unread">("all");
+  let markAllPending = $state(false);
 
   let unread = $derived(items.filter((item) => !item.is_read).length);
   let visible = $derived(filter === "unread" ? items.filter((item) => !item.is_read) : items);
@@ -57,6 +58,16 @@
     // Opening an entry is what marks it read, exactly like the official client.
     if (!item.is_read) onRead(item.id);
     onOpenLink(item.link, item.title, item.image_url);
+  }
+
+  async function markAllUnread() {
+    if (markAllPending || loading || unread === 0) return;
+    markAllPending = true;
+    try {
+      await onReadAll(items.filter((item) => !item.is_read).map((item) => item.id));
+    } finally {
+      markAllPending = false;
+    }
   }
 </script>
 
@@ -90,8 +101,8 @@
     <div class="mark-all">
       <Button
         variant="link"
-        disabled={loading || unread === 0}
-        onclick={() => onReadAll(items.filter((item) => !item.is_read).map((item) => item.id))}
+        disabled={loading || markAllPending || unread === 0}
+        onclick={markAllUnread}
       >
         {t("mark_all_notifications_read")}
       </Button>

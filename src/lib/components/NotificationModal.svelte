@@ -13,7 +13,7 @@
     onClose: () => void;
     onReload: () => void;
     onRead: (id: number) => void;
-    onReadAll: (ids: number[]) => void;
+    onReadAll: (ids: number[]) => Promise<void>;
     onOpenLink: (link: string | null, title?: string | null, image?: string | null) => void;
   }
 

@@ -4786,7 +4786,7 @@
       onClose={() => (showNotificationsModal = false)}
       onReload={() => void loadNotifications()}
       onRead={(id) => void markNotificationRead(id)}
-      onReadAll={(ids) => void markAllNotificationsRead(ids)}
+      onReadAll={markAllNotificationsRead}
       onOpenLink={(link, title, image) => openDmmLink(link, title, image)}
     />
   {/if}
