@@ -22,11 +22,12 @@ Rust + Tauri
 
 ## フロントエンド
 
-- `src/routes/+page.svelte` がナビゲーション、起動処理、画面横断状態、データ読み込みを統括します。
+- `src/routes/+page.svelte`（AppShell）がナビゲーション、起動処理、画面横断状態、データ読み込みを統括します。
+- `src/lib/app-shell/` にシェルから分離した純粋ヘルパー（UI 状態の移行、カタログフィルター、ダウンロード表示、ミッション、リンク、コンテキストメニュー）があります。
 - `src/lib/components/` にストア、カタログ、ライブラリ、ブラウザゲーム、ミッション、通知、ダウンロード、アカウント、設定の UI があります。
 - `src/lib/api.ts` は唯一の Tauri `invoke` 境界です。コンポーネントから直接 `invoke` を呼び出さず、型付きラッパーを利用します。
 - `src/lib/types/` はフロントエンド DTO を定義し、`src/lib/types.ts` が公開バレルです。
-- `src/lib/locales/` は英語・日本語の翻訳カタログです。日本語文字列はバックエンドエラー用の安定した翻訳キーとしても使用されます。
+- `src/lib/locales/` は英語・日本語・簡体字中国語の翻訳カタログで、UI とバックエンドエラーが記号キーを共有します。
 - `src/lib/html.ts` はサービス提供 HTML をサニタイズし、`src/lib/dmm-link-router.ts` は DMM 内部リンクを処理します。`src/lib/modal-stack.svelte.ts` はモーダルの重なり順を管理します。
 - `src/app.css` にテーマトークンと共通 UI スタイルを集約します。
 
@@ -39,11 +40,11 @@ Rust + Tauri
 - `src-tauri/src/downloader.rs` はインストールキュー、進捗、一時停止・再開、キャンセル、速度制限、ファイル検証、再起動後のキュー復元を担当します。
 - `src-tauri/src/runner.rs`、`umu.rs`、`wine_env.rs` は Proton 環境を解決・起動します。ゲーム別設定、プレフィックス起動調停、UMU、ウィンドウ識別もランナー関連モジュールが担当します。
 - `src-tauri/src/paths.rs` と `storage.rs` は XDG パスと永続設定・状態を管理します。
-- `src-tauri/src/cli.rs` は内蔵 CLI および Unix ソケット IPC コントローラ（`status`、`auth`、`list-games`、`list-browser-games`、`install`、`launch`、`uninstall`、`handle-protocol`、`show`、`hide`、`navigate`、`quit`）を提供し、デスクトップエントリ、URI 処理、ポータル、自動起動、トレイ、診断と連携します。
+- `src-tauri/src/cli.rs` は内蔵 CLI および Unix ソケット IPC コントローラ（`status`、`auth`、`list-games`、`list-browser-games`、`install`、`launch`、`uninstall`、`handle-protocol`、`logs`、`notifications`、`show`、`hide`、`navigate`、`quit`）を提供し、デスクトップエントリ、URI 処理、ポータル、自動起動、トレイ、診断と連携します。
 
 ## フロントエンド・バックエンド契約
 
-`scripts/check-tauri-api.mjs` がフロントエンドラッパーと Rust ハンドラ登録のコマンド名を照合します。このチェックは Svelte 診断とともに `npm run check` で実行されます。
+`scripts/check-tauri-api.mjs` がフロントエンドラッパーと Rust ハンドラ登録のコマンド名を照合します。`scripts/check-type-contract.mjs` は共有 Rust 構造体と TypeScript インターフェースのフィールドを比較します。`npm run check` は両方の契約チェックを Svelte 診断とともに実行し、`npm run format:check` は Prettier で TypeScript/スクリプトの整形を確認します。
 
 > [!IMPORTANT]
 > コマンド引数のマッピングやリクエスト・レスポンス変換は API 境界へ集約してください。UI コンポーネントにバックエンドのコマンド対応を重複させないでください。
@@ -94,6 +95,7 @@ JSON はアトミックに書き込みます。機密ファイルは現在のユ
 npm run check
 npm run check:locales
 npm run check:metadata
+npm run format:check
 npm run test:locale-smoke
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

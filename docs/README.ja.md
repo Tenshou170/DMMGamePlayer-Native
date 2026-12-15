@@ -29,7 +29,7 @@
 - **内蔵ダウンロード＆インストールパイプライン**: レジューム対応ダウンロード、チェックサム検証、アーカイブ展開、インストールキュー管理を搭載。
 - **Proton 中心の Windows 互換実行**: Steam Proton、GE-Proton、`umu-run` を通じて Windows ゲームを起動。分離されたプレフィックス、カスタム環境変数、プレフィックス管理ツール（`winecfg`、`winetricks`、`regedit`、`taskmgr`、エクスプローラー、コマンドプロンプト）をサポート。
 - **ブラウザベース認証とセッション永続化**: 内蔵 WebView によるログインフローとセッション状態の保持。
-- **内蔵 CLI＆IPC コントローラ**: ターミナルから起動中のアプリ操作やゲーム起動が可能（`status`、`auth`、`list-games`、`list-browser-games`、`install`、`launch <PRODUCT_ID>`、`uninstall`、`handle-protocol`、`show`、`hide`、`navigate`、`quit`）。
+- **内蔵 CLI＆IPC コントローラ**: ターミナルから起動中のアプリ操作やゲーム起動が可能（`status`、`auth`、`list-games`、`list-browser-games`、`install`、`launch <PRODUCT_ID>`、`uninstall`、`handle-protocol`、`logs`、`notifications`、`show`、`hide`、`navigate`、`quit`）。
 
 > [!IMPORTANT]
 > 本クライアントでは**アプリ内課金、ポイントチャージ、その他の決済機能は意図的に無効化**されています。課金や購入手続きには公式の Web ブラウザまたは公式クライアントをご利用ください。

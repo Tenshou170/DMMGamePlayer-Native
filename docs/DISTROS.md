@@ -11,7 +11,7 @@ DMM Game Player (Native) is a Linux desktop application built with Tauri, GTK 3,
 
 | Format | Build command | Notes |
 |---|---|---|
-| Arch package | `./packaging/build-packages.sh arch` | Builds from the working tree; `PKGBUILD` supports x86_64 and aarch64. |
+| Arch package | `./packaging/build-packages.sh arch` | Builds from the working tree; targets x86_64. |
 | Debian package | `./packaging/build-packages.sh deb` | Build on Ubuntu 22.04; targets Ubuntu 22.04+ and Debian 12+ with compatible runtime libraries. |
 | RPM package | `./packaging/build-packages.sh rpm` | CI baseline is CentOS Stream 10 with EPEL 10. |
 | Unix tarball | `./packaging/build-packages.sh tar` | Compressed installable `usr/` tree; extract into `/` on a compatible system. |

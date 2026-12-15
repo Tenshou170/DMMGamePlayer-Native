@@ -11,7 +11,7 @@ DMM Game Player (Native) は Tauri、GTK 3、WebKitGTK 4.1、libsoup 3、OpenSSL
 
 | 形式 | ビルドコマンド | 備考 |
 |---|---|---|
-| Arch パッケージ | `./packaging/build-packages.sh arch` | 作業ツリーからビルド。`PKGBUILD` は x86_64 / aarch64 に対応。 |
+| Arch パッケージ | `./packaging/build-packages.sh arch` | 作業ツリーからビルド。x86_64 向け。 |
 | Debian パッケージ | `./packaging/build-packages.sh deb` | Ubuntu 22.04 でビルド。互換ライブラリを備えた Ubuntu 22.04+ / Debian 12+ 向け。 |
 | RPM パッケージ | `./packaging/build-packages.sh rpm` | CI ベースラインは CentOS Stream 10 + EPEL 10。 |
 | Unix tarball | `./packaging/build-packages.sh tar` | インストール可能な `usr/` ツリーを圧縮。互換システムの `/` に展開。 |

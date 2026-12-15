@@ -29,7 +29,7 @@ A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**
 - **Built-in Download & Install Pipeline**: Resumable downloads, checksum verification, archive extraction, and install-queue management.
 - **Proton-First Windows Compatibility**: Launches Windows titles via Proton (Steam Proton, GE-Proton, or `umu-run`) with isolated prefixes, custom environment variables, and prefix utility tools (`winecfg`, `winetricks`, `regedit`, `taskmgr`, Explorer, command prompt).
 - **Browser-Based Authentication & Session Persistence**: Embedded WebView sign-in flow with persisted session state.
-- **Built-in CLI & IPC Controller**: Control the running app or launch games from the terminal (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch <PRODUCT_ID>`, `uninstall`, `handle-protocol`, `show`, `hide`, `navigate`, `quit`).
+- **Built-in CLI & IPC Controller**: Control the running app or launch games from the terminal (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch <PRODUCT_ID>`, `uninstall`, `handle-protocol`, `logs`, `notifications`, `show`, `hide`, `navigate`, `quit`).
 
 > [!IMPORTANT]
 > **In-app purchases, point charging, and other payment flows are intentionally disabled** in this client. Use an official web browser or client for any billing or purchase actions.

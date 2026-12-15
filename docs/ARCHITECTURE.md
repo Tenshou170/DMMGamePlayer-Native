@@ -22,11 +22,12 @@ Rust + Tauri
 
 ## Frontend
 
-- `src/routes/+page.svelte` coordinates navigation, startup, cross-view state, and data loading.
+- `src/routes/+page.svelte` (AppShell) coordinates navigation, startup, cross-view state, and data loading.
+- `src/lib/app-shell/` holds pure helpers split out of the shell: UI-state migration, catalog filters, download labels, mission helpers, links, and context-menu builders.
 - `src/lib/components/` contains the store, catalog, library, browser game, mission, notification, download, account, and settings interfaces.
 - `src/lib/api.ts` is the only frontend Tauri `invoke` boundary. Components should call typed wrappers from this module rather than importing `invoke`.
 - `src/lib/types/` defines frontend DTOs; `src/lib/types.ts` is the public type barrel.
-- `src/lib/locales/` contains English and Japanese catalogs. Japanese strings are also used as stable translation keys for backend errors.
+- `src/lib/locales/` contains English, Japanese, and Simplified Chinese catalogs with symbolic keys shared by UI and backend errors.
 - `src/lib/html.ts` sanitizes service-provided HTML. `src/lib/dmm-link-router.ts` handles internal DMM links, and `src/lib/modal-stack.svelte.ts` coordinates modal layering.
 - `src/app.css` owns theme tokens and shared UI styles.
 
@@ -39,11 +40,11 @@ Store shelves load concurrently. Premium shelves share in-flight requests betwee
 - `src-tauri/src/downloader.rs` manages the install queue, progress, pause/resume, cancellation, speed limiting, file verification, and restart-safe queue state.
 - `src-tauri/src/runner.rs`, `umu.rs`, and `wine_env.rs` resolve and launch Proton environments. Per-game overrides, prefix coordination, optional UMU use, and window identity support live in the runner-related modules.
 - `src-tauri/src/paths.rs` and `storage.rs` manage XDG locations and durable configuration/state files.
-- `src-tauri/src/cli.rs` provides the built-in CLI and Unix-socket IPC controller (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch`, `uninstall`, `handle-protocol`, `show`, `hide`, `navigate`, `quit`), alongside Linux desktop entries, URI handling, portal support, autostart, tray behavior, and diagnostics.
+- `src-tauri/src/cli.rs` provides the built-in CLI and Unix-socket IPC controller (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch`, `uninstall`, `handle-protocol`, `logs`, `notifications`, `show`, `hide`, `navigate`, `quit`), alongside Linux desktop entries, URI handling, portal support, autostart, tray behavior, and diagnostics.
 
 ## Frontend/backend contract
 
-The frontend wrapper names and Rust handler registrations are checked together by `scripts/check-tauri-api.mjs`. `npm run check` runs this contract check with Svelte diagnostics.
+The frontend wrapper names and Rust handler registrations are checked together by `scripts/check-tauri-api.mjs`. `scripts/check-type-contract.mjs` compares the fields of the shared Rust structs and TypeScript interfaces. `npm run check` runs both contract checks with Svelte diagnostics, and `npm run format:check` checks the TypeScript/script formatting with Prettier.
 
 > [!IMPORTANT]
 > Keep command argument mapping and request/response conversion at the API boundary. Do not duplicate backend command mapping in UI components.
@@ -94,6 +95,7 @@ The host application targets Linux; Windows games run through Wine/Proton. Purch
 npm run check
 npm run check:locales
 npm run check:metadata
+npm run format:check
 npm run test:locale-smoke
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
