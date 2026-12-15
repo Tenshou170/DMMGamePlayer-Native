@@ -1,0 +1,14 @@
+build/
+.svelte-kit/
+node_modules/
+dist/
+test-results/
+playwright-report/
+re/
+src-tauri/target/
+packaging/arch/*.tar.gz
+packaging/arch/src/
+packaging/arch/pkg/
+package-lock.json
+# Catalog files are kept one key per line by scripts/check-locales.mjs.
+src/lib/locales/

@@ -32,7 +32,7 @@ function tomlString(section, field) {
 const cargoPackage = cargoSection("[package]");
 const cargoBinary = cargoSection("[[bin]]");
 const cargoLockVersion = cargoLock.match(
-  new RegExp(`\\[\\[package\\]\\]\\nname = "${project.name}"\\nversion = "([^"]+)"`),
+  new RegExp(`\\[\\[package\\]\\]\\nname = "${project.name}"\\nversion = "([^"]+)"`)
 )?.[1];
 const appStreamName = appStream.match(/<name>([^<]+)<\/name>/)?.[1];
 const appStreamVersion = appStream.match(/<release\s+version="([^"]+)"/)?.[1];
@@ -60,8 +60,18 @@ const checks = [
   ["AppStream release version", appStreamVersion, project.version],
   ["Nix package name source", nixPackage.includes("pname = project.name;"), true],
   ["Nix package version source", nixPackage.includes("version = project.version;"), true],
-  ["Nix package architecture guard", nixPackage.includes('assert stdenv.hostPlatform.system == "x86_64-linux";'), true],
+  [
+    "Nix package architecture guard",
+    nixPackage.includes('assert stdenv.hostPlatform.system == "x86_64-linux";'),
+    true,
+  ],
   ["Nix package platform metadata", nixPackage.includes('platforms = [ "x86_64-linux" ];'), true],
+  [
+    "Nix flake x86_64 support",
+    nixFlake.includes('"x86_64-linux"') && !nixFlake.includes('"aarch64-linux"'),
+    true,
+  ],
+  ["Arch package architectures", archPackage.includes("arch=('x86_64')"), true],
   ["Flake output name source", nixFlake.includes('"${projectName}" ='), true],
   [
     "Flake description",
@@ -78,9 +88,13 @@ const checks = [
 const failures = checks.filter(([, actual, expected]) => actual !== expected);
 if (failures.length > 0) {
   for (const [label, actual, expected] of failures) {
-    console.error(`${label} mismatch: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    console.error(
+      `${label} mismatch: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
   }
   process.exitCode = 1;
 } else {
-  console.log(`${project.displayName} (${project.name}) metadata is consistent at ${project.version}.`);
+  console.log(
+    `${project.displayName} (${project.name}) metadata is consistent at ${project.version}.`
+  );
 }
