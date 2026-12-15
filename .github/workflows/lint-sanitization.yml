@@ -34,6 +34,8 @@ jobs:
       - run: npm ci
       - run: npm run check:metadata
       - run: npm run check
+      - run: npm run format:check
+      - run: npm run build
       - run: npm run check:locales
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
