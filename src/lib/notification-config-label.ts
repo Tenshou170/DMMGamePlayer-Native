@@ -10,7 +10,7 @@ const notificationGenreLabelKeys: Record<string, string> = {
 export function notificationConfigLabel(
   genre: string,
   apiLabel: string,
-  translate: (key: string) => string,
+  translate: (key: string) => string
 ): string {
   const key = notificationGenreLabelKeys[genre];
   return key ? translate(key) : apiLabel || genre;

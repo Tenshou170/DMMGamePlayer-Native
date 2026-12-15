@@ -70,7 +70,8 @@ export function playedLabel(item: PlayedFields, locale: Locale): string {
   if (Number.isNaN(played)) return apiText;
   const seconds = (played - Date.now()) / 1000;
   const abs = Math.abs(seconds);
-  const { unit, per } = RELATIVE_UNITS.find((candidate) => abs < candidate.span) ?? RELATIVE_UNITS[5];
+  const { unit, per } =
+    RELATIVE_UNITS.find((candidate) => abs < candidate.span) ?? RELATIVE_UNITS[5];
   return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
     Math.round(seconds / per),
     unit

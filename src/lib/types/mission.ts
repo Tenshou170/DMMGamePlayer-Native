@@ -1,15 +1,12 @@
-
 export interface MissionTermItem {
   title: string | null;
   body: string | null;
 }
 
-
 export interface MissionObjective {
   requested: number;
   achieved: number;
 }
-
 
 export interface MissionReward {
   reward_type: string;
@@ -17,7 +14,6 @@ export interface MissionReward {
   distribution: string | null;
   winners: number | null;
 }
-
 
 export interface MissionHeadline {
   id: string;
@@ -35,7 +31,6 @@ export interface MissionHeadline {
   closed_at: number | null;
 }
 
-
 export interface MissionItem {
   id: string;
   labels: string[];
@@ -49,7 +44,6 @@ export interface MissionItem {
   gr_point: number;
   expire_at: string | null;
 }
-
 
 export interface MissionUserAction {
   id: string | number;
@@ -101,7 +95,6 @@ export interface MissionClaimReward {
   partially_failed: boolean;
 }
 
-
 export interface MissionCatalogData {
   limited: MissionItem[];
   daily: MissionItem[];
@@ -112,12 +105,10 @@ export interface MissionCatalogData {
   balance_dmm_point: number;
 }
 
-
 export interface MissionProgress {
   all: number;
   completed: number;
 }
-
 
 export interface MissionProgressions {
   all: MissionProgress;

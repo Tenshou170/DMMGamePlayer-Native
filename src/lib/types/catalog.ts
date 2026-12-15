@@ -1,4 +1,3 @@
-
 export interface MovieBannerItem {
   id: string;
   alt: string | null;
@@ -11,7 +10,6 @@ export interface MovieBannerItem {
   sub_banner_image: string | null;
 }
 
-
 export interface ImageBannerItem {
   id: string;
   title: string;
@@ -19,14 +17,12 @@ export interface ImageBannerItem {
   link_url: string | null;
 }
 
-
 export interface StoreTopBanners {
   movie_banners: MovieBannerItem[];
   image_banners: ImageBannerItem[];
 }
 
 /** `POST /v5/view/banner/rotation` — 遊び放題 hero tile. First item is the large one. */
-
 
 /** `POST /v5/view/banner/rotation` — 遊び放題 hero tile. First item is the large one. */
 export interface RotationBanner {
@@ -38,7 +34,6 @@ export interface RotationBanner {
   link_url: string | null;
   product_type: string | null;
 }
-
 
 export interface HomeGameItem {
   product_id: string;
@@ -73,13 +68,11 @@ export interface RecentlyCheckedGame {
   is_adult: boolean;
 }
 
-
 export interface StoreAnnounceItem {
   title: string;
   url: string | null;
   category: string | null;
 }
-
 
 export interface DownloadGameInfo {
   product_id: string;
@@ -87,7 +80,6 @@ export interface DownloadGameInfo {
   game_type: string | null;
   file_size: number | null;
 }
-
 
 export interface MainButtonInfo {
   actions: string[];
@@ -100,7 +92,6 @@ export interface MainButtonInfo {
   is_display_game_chip_label: boolean;
 }
 
-
 export interface ProductButtonInfo {
   download_game_info: DownloadGameInfo | null;
   main_button_info: MainButtonInfo | null;
@@ -108,19 +99,16 @@ export interface ProductButtonInfo {
   is_display_mygame_button: boolean;
 }
 
-
 export interface LinkEntry {
   url: string;
   text: string;
   is_open_external_browser: boolean;
 }
 
-
 export interface ProductLinks {
   is_show_link_section: boolean;
   link_list: LinkEntry[];
 }
-
 
 export interface ProductActions {
   is_create_shortcut: boolean;
@@ -132,14 +120,12 @@ export interface ProductActions {
   is_resend_serial: boolean;
 }
 
-
 export interface DlcInfo {
   is_dlc_exists: boolean;
   dlc_page_url: string | null;
   is_dlc_purchased: boolean;
   dlc_list: unknown[];
 }
-
 
 export interface ProductExtras {
   button_info: ProductButtonInfo[];
@@ -153,7 +139,6 @@ export interface ProductExtras {
  * artwork for these, only the title, the store price and the page the official client opens.
  */
 
-
 /**
  * One 別タイプ商品 row from `POST /v5/detail/relate`. The API sends no product id and no
  * artwork for these, only the title, the store price and the page the official client opens.
@@ -165,12 +150,10 @@ export interface RelatedProduct {
   is_free_to_play: boolean;
 }
 
-
 export interface CouponLink {
   url: string | null;
   page_link_type: string | null;
 }
-
 
 export interface AppealCoupon {
   coupon_id: string;
@@ -182,12 +165,10 @@ export interface AppealCoupon {
   link: CouponLink | null;
 }
 
-
 export interface CouponGameInfo {
   product_id: string;
   title: string;
 }
-
 
 export interface AppealCouponList {
   coupons: AppealCoupon[];
@@ -216,12 +197,10 @@ export interface SpecialCoupon {
   is_acquired: boolean;
 }
 
-
 export interface GalleryImage {
   thumbnail_url: string | null;
   image_url: string | null;
 }
-
 
 export interface GalleryMovie {
   thumbnail_url: string | null;
@@ -229,12 +208,10 @@ export interface GalleryMovie {
   webm_url: string | null;
 }
 
-
 export interface ProductSpec {
   target_os: string | null;
   spec_html: string | null;
 }
-
 
 export interface LinkTableItem {
   disp_value: string;
@@ -244,12 +221,10 @@ export interface LinkTableItem {
   icon_url: string | null;
 }
 
-
 export interface LinkTable {
   disp_key: string;
   disp_items: LinkTableItem[];
 }
-
 
 export interface ProductDetail {
   title: string;
@@ -266,12 +241,10 @@ export interface ProductDetail {
   cero_image_url: string | null;
 }
 
-
 export interface FacetOption {
   label: string;
   value: string;
 }
-
 
 export interface StoreSearchResult {
   total_hit_count: number;
@@ -285,12 +258,10 @@ export interface StoreSearchResult {
   page_title: string | null;
 }
 
-
 export interface BannerLinkPage {
   url: string | null;
   page_link_type: string | null;
 }
-
 
 export interface BannerTransition {
   src: string | null;
@@ -300,7 +271,6 @@ export interface BannerTransition {
 
 /** `{url, text}` call to action a generic banner can carry. */
 
-
 /** `{url, text}` call to action a generic banner can carry. */
 export interface BannerAction {
   url: string | null;
@@ -308,7 +278,6 @@ export interface BannerAction {
 }
 
 /** `/v5/genericbanner` item — header / left-nav slots and the startup お知らせ popup. */
-
 
 /** `/v5/genericbanner` item — header / left-nav slots and the startup お知らせ popup. */
 export interface GenericBanner {
@@ -320,7 +289,6 @@ export interface GenericBanner {
   terms: BannerAction | null;
 }
 
-
 export interface BasketItem {
   product_id: string;
   title: string;
@@ -328,12 +296,10 @@ export interface BasketItem {
   price: number | null;
 }
 
-
 export interface BasketInfo {
   count: number;
   total_price: number;
   items: BasketItem[];
 }
-
 
 export type StoreFloor = "home" | "free" | "paid" | "premium";

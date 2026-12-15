@@ -1,4 +1,3 @@
-
 export interface RunnerInfo {
   name: string;
   runner_type: string;
@@ -7,7 +6,6 @@ export interface RunnerInfo {
 }
 
 /** Result of asking the installed `umu-run` for its version. */
-
 
 /** Result of asking the installed `umu-run` for its version. */
 export interface UmuStatus {
@@ -18,7 +16,6 @@ export interface UmuStatus {
 }
 
 /** Direct3D translation layers registered in the prefix the selected runner uses. */
-
 
 /** Direct3D translation layers registered in the prefix the selected runner uses. */
 export interface D3dStatus {
@@ -31,7 +28,6 @@ export interface D3dStatus {
 }
 
 /** Result of deleting and rebuilding a prefix. */
-
 
 /** Result of deleting and rebuilding a prefix. */
 export interface PrefixReset {
@@ -73,7 +69,6 @@ export interface DiagnosticsReport {
 /** Native tray menu text. Sent from the frontend so it follows the locale catalog. */
 /** Native chrome the desktop draws, not the webview (portal folder picker, inhibit reason). */
 
-
 /** Native tray menu text. Sent from the frontend so it follows the locale catalog. */
 /** Native chrome the desktop draws, not the webview (portal folder picker, inhibit reason). */
 export interface PortalLabels {
@@ -82,7 +77,6 @@ export interface PortalLabels {
   download_reason: string;
 }
 
-
 export interface TrayMenuLabels {
   show: string;
   mygames: string;
@@ -90,7 +84,6 @@ export interface TrayMenuLabels {
   settings: string;
   quit: string;
 }
-
 
 export interface RunnerSettings {
   selected_runner_path: string;
@@ -132,7 +125,6 @@ export interface LibraryViewPreferences {
   sort: "recent" | "title" | "playtime";
 }
 
-
 export interface DownloadProgress {
   product_id: string;
   title: string;
@@ -169,7 +161,6 @@ export interface SavedDownload {
 
 /** Abridged product row from `/v5/activate/confirm` (payload shapes vary by kind). */
 
-
 /** Abridged product row from `/v5/activate/confirm` (payload shapes vary by kind). */
 export interface ActivationProduct {
   title: string | null;
@@ -177,14 +168,12 @@ export interface ActivationProduct {
   image_url: string | null;
 }
 
-
 export interface ActivationConfirm {
   activation_code: string;
   products: ActivationProduct[];
 }
 
 /** Where a game's freedesktop shortcuts currently are (see `desktop_entry.rs`). */
-
 
 /** Where a game's freedesktop shortcuts currently are (see `desktop_entry.rs`). */
 export interface GameShortcutState {
@@ -194,7 +183,6 @@ export interface GameShortcutState {
   desktop_path: string | null;
   desktop_dir: string | null;
 }
-
 
 export interface GameCustomConfig {
   product_id: string;
@@ -214,14 +202,12 @@ export interface GameCustomConfig {
   last_played_at?: number | null;
 }
 
-
 export interface VerifyResult {
   total_files: number;
   ok_files: number;
   missing_files: string[];
   size_mismatch_files: string[];
 }
-
 
 export interface ParsedDmmUri {
   raw_uri: string;

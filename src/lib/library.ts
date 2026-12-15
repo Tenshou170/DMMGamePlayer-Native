@@ -55,7 +55,7 @@ export function filterBrowserGames(options: {
     return [...list].sort(
       (a, b) =>
         (options.gameConfigs[b.product_id]?.playtime_seconds ?? 0) -
-        (options.gameConfigs[a.product_id]?.playtime_seconds ?? 0),
+        (options.gameConfigs[a.product_id]?.playtime_seconds ?? 0)
     );
   }
   return [...list].sort((a, b) => (b.last_played || "").localeCompare(a.last_played || ""));
@@ -100,11 +100,9 @@ export function filterLibraryGames(options: {
   if (options.sort === "playtime") {
     return [...list].sort((a, b) => {
       const playtimeA =
-        (a.total_play_time ?? 0) +
-        (options.gameConfigs[a.product_id]?.playtime_seconds ?? 0);
+        (a.total_play_time ?? 0) + (options.gameConfigs[a.product_id]?.playtime_seconds ?? 0);
       const playtimeB =
-        (b.total_play_time ?? 0) +
-        (options.gameConfigs[b.product_id]?.playtime_seconds ?? 0);
+        (b.total_play_time ?? 0) + (options.gameConfigs[b.product_id]?.playtime_seconds ?? 0);
       return playtimeB - playtimeA;
     });
   }

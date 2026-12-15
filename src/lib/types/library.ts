@@ -56,7 +56,6 @@ export interface GameAgreement {
   sort: number;
 }
 
-
 export const GAME_TYPE_GENERAL = "GCL";
 
 export const GAME_TYPE_ADULT = "ACL";
@@ -81,4 +80,3 @@ export function homeToGameItem(item: HomeGameItem): GameItem {
     total_play_time: 0,
   };
 }
-

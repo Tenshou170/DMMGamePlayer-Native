@@ -43,7 +43,9 @@ function createRouter() {
 
 {
   const { router, calls } = createRouter();
-  router.handleBannerNavigation("https://games.dmm.co.jp/detail/app-gameplayer.dmm.co.jp/free/makedrama_cl");
+  router.handleBannerNavigation(
+    "https://games.dmm.co.jp/detail/app-gameplayer.dmm.co.jp/free/makedrama_cl"
+  );
   assert.deepEqual(calls.internal, [["makedrama_cl", true, undefined, undefined, "free"]]);
   assert.deepEqual(calls.external, []);
 }

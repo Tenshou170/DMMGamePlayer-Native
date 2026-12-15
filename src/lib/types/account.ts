@@ -1,4 +1,3 @@
-
 export interface RankTier {
   rank_id: string;
   name: string;
@@ -6,7 +5,6 @@ export interface RankTier {
   required_points: number;
   games_rank_pay_back_points_rate: number;
 }
-
 
 export interface UserRankInfo {
   current_rank: RankTier;
@@ -18,7 +16,6 @@ export interface UserRankInfo {
   remaining_rank_up_games_rank_point: number;
   text_message: string;
 }
-
 
 export interface UserSession {
   access_token: string | null;
@@ -38,7 +35,6 @@ export interface UserSession {
   is_device_authentication_all?: boolean;
 }
 
-
 export interface NotificationItem {
   id: number;
   title: string;
@@ -49,7 +45,6 @@ export interface NotificationItem {
   created_at: string | null;
   is_read: boolean;
 }
-
 
 export interface NotificationConfigItem {
   genre: string;
@@ -62,12 +57,10 @@ export interface NotificationConfigItem {
   general_setting: number;
 }
 
-
 export interface NotificationConfig {
   items: NotificationConfigItem[];
   has_user_settings: boolean;
 }
-
 
 export interface HardwareInfo {
   id: string;
@@ -78,12 +71,10 @@ export interface HardwareInfo {
   place: string | null;
 }
 
-
 export interface HardwareList {
   device_auth_limit_num: number;
   hardwares: HardwareInfo[];
 }
-
 
 export interface StartupInfo {
   top_url: string | null;

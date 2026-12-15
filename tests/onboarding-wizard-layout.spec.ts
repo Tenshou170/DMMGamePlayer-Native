@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("keeps onboarding steps symmetric and helper copy aligned with its checkbox", async ({ page }) => {
+test("keeps onboarding steps symmetric and helper copy aligned with its checkbox", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/onboarding-wizard.html");
   const steps = page.locator(".onboarding-step");
@@ -9,14 +11,18 @@ test("keeps onboarding steps symmetric and helper copy aligned with its checkbox
     elements.map((element) => {
       const rect = element.getBoundingClientRect();
       return { x: rect.x, y: rect.y, width: rect.width };
-    }),
+    })
   );
-  expect(Math.max(...bounds.map((rect) => rect.width)) - Math.min(...bounds.map((rect) => rect.width))).toBeLessThan(1);
-  expect(Math.max(...bounds.map((rect) => rect.y)) - Math.min(...bounds.map((rect) => rect.y))).toBeLessThan(1);
+  expect(
+    Math.max(...bounds.map((rect) => rect.width)) - Math.min(...bounds.map((rect) => rect.width))
+  ).toBeLessThan(1);
+  expect(
+    Math.max(...bounds.map((rect) => rect.y)) - Math.min(...bounds.map((rect) => rect.y))
+  ).toBeLessThan(1);
 
-  const inactiveConnector = await steps.nth(2).evaluate((element) =>
-    getComputedStyle(element, "::before").backgroundColor,
-  );
+  const inactiveConnector = await steps
+    .nth(2)
+    .evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
   await page.getByRole("button", { name: "Next" }).click();
   const activeColor = await page
     .locator(".onboarding-step.active .onboarding-step-index")
@@ -29,12 +35,12 @@ test("keeps onboarding steps symmetric and helper copy aligned with its checkbox
     .nth(2)
     .locator(".onboarding-step-index")
     .evaluate((element) => getComputedStyle(element).backgroundColor);
-  const completedConnector = await steps.nth(1).evaluate((element) =>
-    getComputedStyle(element, "::before").backgroundColor,
-  );
-  const nextConnector = await steps.nth(2).evaluate((element) =>
-    getComputedStyle(element, "::before").backgroundColor,
-  );
+  const completedConnector = await steps
+    .nth(1)
+    .evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
+  const nextConnector = await steps
+    .nth(2)
+    .evaluate((element) => getComputedStyle(element, "::before").backgroundColor);
   expect(completedConnector).toBe(activeColor);
   expect(nextConnector).toBe(inactiveConnector);
   expect(doneMarkerColor).not.toBe(activeColor);

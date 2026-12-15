@@ -14,7 +14,9 @@ const httpError = requiredElement<HTMLParagraphElement>("#http-error");
 const maintenance = requiredElement<HTMLParagraphElement>("#maintenance-error");
 const localError = requiredElement<HTMLParagraphElement>("#local-error");
 const notificationLabel = requiredElement<HTMLParagraphElement>("#notification-label");
-const unknownNotificationLabel = requiredElement<HTMLParagraphElement>("#unknown-notification-label");
+const unknownNotificationLabel = requiredElement<HTMLParagraphElement>(
+  "#unknown-notification-label"
+);
 
 for (const entry of locales) {
   const option = document.createElement("option");
@@ -41,13 +43,13 @@ function renderErrors() {
         key: "could_not_open_the_folder",
         vars: { detail: "/tmp/test-game" },
       },
-    }),
+    })
   );
   notificationLabel.textContent = notificationConfigLabel("release", "API Japanese label", t);
   unknownNotificationLabel.textContent = notificationConfigLabel(
     "future-genre",
     "API fallback label",
-    t,
+    t
   );
 }
 

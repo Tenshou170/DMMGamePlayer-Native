@@ -9,7 +9,7 @@ test("shows the R18 badge only on adult browser games", async ({ page }) => {
   await expect(adultCard.locator(".card-badge-chip--adult")).toHaveText("R18");
   await expect(generalCard.locator(".card-badge-chip--adult")).toHaveCount(0);
   await expect(
-    adultCard.getByRole("button", { name: "This browser game's type is unavailable." }),
+    adultCard.getByRole("button", { name: "This browser game's type is unavailable." })
   ).toBeDisabled();
 });
 
@@ -21,7 +21,7 @@ test("pins and unpins browser games and updates Favorites-only results", async (
   await pinButton.click();
   await expect(generalCard.getByRole("button", { name: "Unpin from top" })).toHaveAttribute(
     "aria-pressed",
-    "true",
+    "true"
   );
 
   await page.getByLabel("Favorites only").check();

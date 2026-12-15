@@ -11,14 +11,14 @@ test("renders nested missions and prevents actions on locked steps", async ({ pa
     .filter({ hasText: "Locked mission" });
   await expect(lockedCard).toContainText("Locked mission");
   await expect(lockedCard).toContainText(
-    "This mission unlocks after all missions in the previous step are completed.",
+    "This mission unlocks after all missions in the previous step are completed."
   );
   await expect(lockedCard.getByRole("button")).toHaveCount(0);
   const lockedChildCard = page
     .locator(".mission-step-card.locked")
     .filter({ hasText: "Locked child mission" });
   await expect(lockedChildCard).toContainText(
-    "This mission unlocks after all missions in the previous step are completed.",
+    "This mission unlocks after all missions in the previous step are completed."
   );
   await expect(lockedChildCard.getByRole("button")).toHaveCount(0);
 
@@ -28,11 +28,14 @@ test("renders nested missions and prevents actions on locked steps", async ({ pa
     .locator(".mission-step-card.locked")
     .filter({ hasText: "Sequence locked mission" });
   await expect(sequenceLockedCard).toContainText(
-    "This mission unlocks after all missions in the previous step are completed.",
+    "This mission unlocks after all missions in the previous step are completed."
   );
   await expect(sequenceLockedCard.getByRole("button")).toHaveCount(0);
 
-  const activeCard = page.locator(".mission-step-card").filter({ hasText: "Active mission" }).first();
+  const activeCard = page
+    .locator(".mission-step-card")
+    .filter({ hasText: "Active mission" })
+    .first();
   await activeCard.getByRole("button", { name: "Mission details" }).click();
   await expect(page.getByTestId("opened-id")).toHaveText("active");
   await activeCard.getByRole("button", { name: "Challenge" }).click();

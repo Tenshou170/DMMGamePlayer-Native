@@ -5,11 +5,7 @@ import type { DownloadProgress } from "../../src/lib/types.js";
 
 type TestTask = DownloadProgress & { queued?: boolean };
 
-const task = (
-  product_id: string,
-  title: string,
-  values: Partial<TestTask> = {},
-): TestTask => ({
+const task = (product_id: string, title: string, values: Partial<TestTask> = {}): TestTask => ({
   product_id,
   title,
   current_file: "",

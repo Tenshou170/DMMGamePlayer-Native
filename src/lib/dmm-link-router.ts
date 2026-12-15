@@ -3,11 +3,7 @@ import type { GameItem, ParsedDmmUri } from "#lib/types.js";
 type SubscriptionPage = "top" | "titles" | "join" | "support";
 type ActiveTab = "mission" | "mygames";
 export type GamesNewsDestination =
-  | "account-sharing"
-  | "refunds"
-  | "maintenance"
-  | "chip-charge"
-  | "subscription";
+  "account-sharing" | "refunds" | "maintenance" | "chip-charge" | "subscription";
 
 export interface DmmLinkRouterDependencies {
   getAdultMode: () => boolean;
@@ -19,7 +15,7 @@ export interface DmmLinkRouterDependencies {
     isAdult: boolean,
     title?: string | null,
     image?: string | null,
-    floor?: string | null,
+    floor?: string | null
   ) => void;
   triggerLaunch: (game: GameItem) => Promise<void>;
   setActiveTab: (tab: ActiveTab) => void;
@@ -31,7 +27,7 @@ export interface DmmLinkRouterDependencies {
   openBrowserGameWindow: (
     url: string,
     title?: string | null,
-    productId?: string | null,
+    productId?: string | null
   ) => Promise<void>;
   launchExternalUrl: (url: string) => Promise<void>;
 }
@@ -76,7 +72,7 @@ export function subscriptionUrl(adult: boolean, page: SubscriptionPage = "top"):
 
 function rewriteSubscriptionLink(link: string, adult: boolean): string | null {
   const match = link.match(
-    /^(?:https?:\/\/(?:www\.)?games\.dmm\.(com|co\.jp))?\/subsc(?:\/([^?#]*))?/i,
+    /^(?:https?:\/\/(?:www\.)?games\.dmm\.(com|co\.jp))?\/subsc(?:\/([^?#]*))?/i
   );
   if (!match) return null;
   const serviceAdult = match[1] ? match[1].toLowerCase() === "co.jp" : adult;
@@ -127,7 +123,7 @@ export function createDmmLinkRouter(deps: DmmLinkRouterDependencies) {
     }
 
     const internal = link.match(
-      /\/detail\/app-gameplayer\.dmm\.(com|co\.jp)\/([^/?#]+)\/([^/?#]+)/i,
+      /\/detail\/app-gameplayer\.dmm\.(com|co\.jp)\/([^/?#]+)\/([^/?#]+)/i
     );
     if (internal) {
       deps.openInternalProduct(
@@ -135,7 +131,7 @@ export function createDmmLinkRouter(deps: DmmLinkRouterDependencies) {
         internal[1].toLowerCase() === "co.jp" || internal[2].toLowerCase() === "adult",
         title,
         image,
-        internal[2],
+        internal[2]
       );
       return;
     }
@@ -146,7 +142,9 @@ export function createDmmLinkRouter(deps: DmmLinkRouterDependencies) {
         void deps.launchExternalUrl(subscription);
         return;
       }
-      if (/(?:pc-play\.games\.dmm\.(?:com|co\.jp)|www\.dmm\.(?:com|co\.jp)\/netgame_s\/)/i.test(link)) {
+      if (
+        /(?:pc-play\.games\.dmm\.(?:com|co\.jp)|www\.dmm\.(?:com|co\.jp)\/netgame_s\/)/i.test(link)
+      ) {
         void deps.openBrowserGameWindow(link, title);
       } else {
         void deps.launchExternalUrl(link);
@@ -198,9 +196,7 @@ export function createDmmLinkRouter(deps: DmmLinkRouterDependencies) {
 
     if (parsed.product_id) {
       const targetId = parsed.product_id.toLowerCase();
-      const found = deps
-        .getGames()
-        .find((game) => game.product_id.toLowerCase() === targetId);
+      const found = deps.getGames().find((game) => game.product_id.toLowerCase() === targetId);
       if (found) {
         if (parsed.action === "play") {
           await deps.triggerLaunch(found);
@@ -220,7 +216,7 @@ export function createDmmLinkRouter(deps: DmmLinkRouterDependencies) {
   function handleBannerNavigation(
     linkUrl: string | null,
     title?: string | null,
-    image?: string | null,
+    image?: string | null
   ): void {
     openDmmLink(linkUrl, title, image);
   }
