@@ -80,6 +80,8 @@ export function formatApiError(error: unknown): string {
     case "maintenance":
       notifyServiceMaintenance();
       return t("dmm_service_is_under_maintenance");
+    case "clientVersionOutdated":
+      return t("dmm_client_version_is_outdated");
     case "resultCode":
       return error.message
         ? t("failed_rc_2", {
@@ -116,13 +118,10 @@ export const api = {
   logout: () => invoke<void>("logout"),
   getDocumentAgreementPrompt: () =>
     invoke<DocumentAgreementPrompt | null>("get_document_agreement_prompt"),
-  submitDocumentAgreement: () =>
-    invoke<UserSession>("submit_document_agreement"),
-  checkGameplayerAgreementRequired: () =>
-    invoke<boolean>("check_gameplayer_agreement_required"),
+  submitDocumentAgreement: () => invoke<UserSession>("submit_document_agreement"),
+  checkGameplayerAgreementRequired: () => invoke<boolean>("check_gameplayer_agreement_required"),
   agreeDocument: (documentId: string) => invoke<void>("agree_document", { documentId }),
-  getAccountStartupPage: () =>
-    invoke<"mygames" | "store" | null>("get_account_startup_page"),
+  getAccountStartupPage: () => invoke<"mygames" | "store" | null>("get_account_startup_page"),
   setAccountStartupPage: (page: "mygames" | "store") =>
     invoke<void>("set_account_startup_page", { page }),
 
@@ -136,6 +135,7 @@ export const api = {
     invoke<string | null>("update_game", { productId, gameType }),
   checkLauncherUpdate: () => invoke<string | null>("check_launcher_update"),
   getLauncherVersion: () => invoke<string>("get_launcher_version"),
+  syncLauncherVersion: () => invoke<string | null>("sync_launcher_version"),
 
   getInitialUri: () => invoke<import("./types").ParsedDmmUri | null>("get_initial_uri"),
   getLoginUrl: () => invoke<string>("get_login_url"),
@@ -180,8 +180,7 @@ export const api = {
   getBrowserGames: () => invoke<import("./types").BrowserGame[]>("get_my_browser_games"),
   launchBrowserGame: (productId: string, gameType: string) =>
     invoke<string>("launch_browser_game", { productId, gameType }),
-  checkGameInstalled: (productId: string) =>
-    invoke<boolean>("check_game_installed", { productId }),
+  checkGameInstalled: (productId: string) => invoke<boolean>("check_game_installed", { productId }),
   checkGamesInstalled: (productIds: string[]) =>
     invoke<string[]>("check_games_installed", { productIds }),
   getDeletedGames: () => invoke<import("./types").DeletedGame[]>("get_deleted_games"),
@@ -198,8 +197,7 @@ export const api = {
     toMenu: boolean;
     toDesktop: boolean;
   }) => invoke<string[]>("create_game_shortcut", params),
-  markNotificationsRead: (ids: number[]) =>
-    invoke<number>("mark_notifications_read", { ids }),
+  markNotificationsRead: (ids: number[]) => invoke<number>("mark_notifications_read", { ids }),
   showDesktopNotification: (id: string, title: string, body: string) =>
     invoke<void>("show_desktop_notification", { id, title, body }),
   withdrawDesktopNotification: (id: string) =>
@@ -208,8 +206,7 @@ export const api = {
     invoke<import("./types").GameAgreement[]>("get_game_agreements", { productId }),
   confirmGameAgreement: (productId: string, gameType: string) =>
     invoke<void>("confirm_game_agreement", { productId, gameType }),
-  cancelGameAgreement: (productId: string) =>
-    invoke<void>("cancel_game_agreement", { productId }),
+  cancelGameAgreement: (productId: string) => invoke<void>("cancel_game_agreement", { productId }),
   getHardwareList: () => invoke<import("./types").HardwareList>("get_hardware_list"),
   sendHardwareAuthCode: () => invoke<void>("send_hardware_auth_code"),
   registerHardware: (hardwareName: string, authCode: string) =>
@@ -228,18 +225,16 @@ export const api = {
     invoke<import("./types").LibraryViewPreferences>("get_library_view_preferences", { accountId }),
   saveLibraryViewPreferences: (
     accountId: string,
-    preferences: import("./types").LibraryViewPreferences,
+    preferences: import("./types").LibraryViewPreferences
   ) => invoke<void>("save_library_view_preferences", { accountId, preferences }),
   getMissionProgressions: (isAdult: boolean) =>
     invoke<import("./types").MissionProgressions>("get_mission_progressions", { isAdult }),
   getStartupInfo: () => invoke<import("./types").StartupInfo>("get_startup_info"),
   getNotifications: () => invoke<import("./types").NotificationItem[]>("get_notifications"),
-  getNotificationConfig: () =>
-    invoke<NotificationConfig>("get_notification_config"),
+  getNotificationConfig: () => invoke<NotificationConfig>("get_notification_config"),
   updateNotificationConfig: (genre: string, allowed: number) =>
     invoke<void>("update_notification_config", { genre, allowed }),
-  allowAllNotifications: () =>
-    invoke<void>("allow_all_notifications"),
+  allowAllNotifications: () => invoke<void>("allow_all_notifications"),
   getUserRank: () => invoke<import("./types").UserRankInfo>("get_user_rank"),
   getNewItems: (floor: "free" | "paid" | "premium", isAdult: boolean) =>
     invoke<import("./types").HomeGameItem[]>("get_new_items", { floor, isAdult }),
@@ -253,7 +248,7 @@ export const api = {
       | "myGameAdult",
     limit: number,
     isAdult: boolean,
-    productId?: string,
+    productId?: string
   ) =>
     invoke<import("./types").HomeGameItem[]>("get_recommend_games", {
       recommendType,
@@ -277,15 +272,14 @@ export const api = {
       | "missionRightNav"
       | "allHeader",
     maxDisplayCount: number,
-    isAdult: boolean,
+    isAdult: boolean
   ) =>
     invoke<import("./types").GenericBanner[]>("get_generic_banners", {
       placement,
       maxDisplayCount,
       isAdult,
     }),
-  optOutGenericBanner: (itemId: string) =>
-    invoke<void>("opt_out_generic_banner", { itemId }),
+  optOutGenericBanner: (itemId: string) => invoke<void>("opt_out_generic_banner", { itemId }),
   getProductExtras: (productId: string, isAdult: boolean) =>
     invoke<import("./types").ProductExtras>("get_product_extras", { productId, isAdult }),
   getAppealCoupons: (productId: string | null, isAdult: boolean) =>
@@ -293,8 +287,7 @@ export const api = {
   acquireCoupon: (couponId: string) => invoke<boolean>("acquire_coupon", { couponId }),
   getSpecialCoupon: (isAdult: boolean) =>
     invoke<import("./types").SpecialCoupon | null>("get_special_coupon", { isAdult }),
-  acquireSpecialCoupon: (couponId: string) =>
-    invoke<void>("acquire_special_coupon", { couponId }),
+  acquireSpecialCoupon: (couponId: string) => invoke<void>("acquire_special_coupon", { couponId }),
   /** 別タイプ商品; an empty list (or a rejection) means the title has none. */
   getRelatedProducts: (productId: string, isAdult: boolean) =>
     invoke<import("./types").RelatedProduct[]>("get_related_products", { productId, isAdult }),
@@ -327,8 +320,7 @@ export const api = {
   // missions
   getMissionCatalog: (isAdult: boolean) =>
     invoke<MissionCatalogData>("get_mission_catalog_data", { isAdult }),
-  getMissionTerms: () =>
-    invoke<import("./types").MissionTermItem[]>("get_mission_terms"),
+  getMissionTerms: () => invoke<import("./types").MissionTermItem[]>("get_mission_terms"),
   getMissionDetail: (missionId: string, isAdult: boolean) =>
     invoke<MissionDetail>("get_mission_detail", { missionId, isAdult }),
   getMissionCatalogDetail: (missionId: string, isAdult: boolean) =>
@@ -344,8 +336,7 @@ export const api = {
   // launch/settings
   applyLauncherUpdate: (newVersion: string) =>
     invoke<void>("apply_launcher_update", { newVersion }),
-  saveSettings: (newSettings: RunnerSettings) =>
-    invoke<void>("save_settings", { newSettings }),
+  saveSettings: (newSettings: RunnerSettings) => invoke<void>("save_settings", { newSettings }),
   selectInstallDirectory: (currentPath: string | null) =>
     invoke<string | null>("select_install_directory", { currentPath }),
   getDefaultInstallPath: (productId: string) =>
@@ -409,6 +400,13 @@ export const api = {
   getDiagnostics: (productId: string | null = null) =>
     invoke<import("./types").DiagnosticsReport>("get_diagnostics", { productId }),
   openLogFolder: () => invoke<void>("open_log_folder"),
+  readLogTail: (lines?: number) => invoke<string>("read_log_tail", { lines: lines ?? null }),
+  loadUiState: () => invoke<Record<string, unknown>>("load_ui_state"),
+  saveUiState: (uiState: Record<string, unknown>) => invoke<void>("save_ui_state", { uiState }),
+  exportSettingsBundle: (title: string, acceptLabel: string) =>
+    invoke<string | null>("export_settings_bundle", { title, acceptLabel }),
+  importSettingsBundle: (title: string, acceptLabel: string) =>
+    invoke<boolean>("import_settings_bundle", { title, acceptLabel }),
   getSettings: () => invoke<RunnerSettings>("get_settings"),
   /** Config files quarantined as corrupt, or written by a newer build. Drained once. */
   takeConfigWarnings: () => invoke<import("./types").ConfigWarning[]>("take_config_warnings"),

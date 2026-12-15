@@ -1,4 +1,5 @@
 use super::*;
+use crate::api_error::local_error;
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +115,177 @@ pub(super) fn save_library_view_preferences(
 #[tauri::command]
 pub(super) fn open_log_folder(state: State<'_, AppState>) -> Result<(), String> {
     open_directory(state.paths.logs_dir())
+}
+
+/// Tail of the launcher log for the in-app log viewer, capped to keep the view readable.
+#[tauri::command]
+pub(super) fn read_log_tail(
+    lines: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let max_lines = lines.unwrap_or(300).clamp(1, 2000) as usize;
+    logging::read_tail(&state.paths, max_lines)
+}
+
+/// Lightweight UI state (recently checked games, hero audio) kept in XDG config instead of the
+/// webview's localStorage, so it survives cache clears and stays beside the other user data.
+#[tauri::command]
+pub(super) fn load_ui_state(state: State<'_, AppState>) -> serde_json::Value {
+    let path = state.paths.config_file("ui-state.json");
+    let mut value = match storage::read_json::<serde_json::Value>(&path) {
+        storage::Loaded::Present(value) if value.is_object() => value,
+        _ => return serde_json::json!({}),
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.remove("schema");
+    }
+    value
+}
+
+#[tauri::command]
+pub(super) fn save_ui_state(
+    ui_state: serde_json::Value,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !ui_state.is_object() {
+        return Ok(());
+    }
+    storage::write_json_raw(&state.paths.config_file("ui-state.json"), &ui_state, false)
+        .map_err(|error| error.to_string())
+}
+
+const SETTINGS_BUNDLE_APP: &str = "dmmgp-native";
+const SETTINGS_BUNDLE_SCHEMA: u32 = 1;
+
+/// Portable settings bundle: user settings and per-game overrides, without the account session.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SettingsBundle {
+    schema: u32,
+    app: String,
+    settings: RunnerSettings,
+    #[serde(default)]
+    game_configs: HashMap<String, GameCustomConfig>,
+    #[serde(default)]
+    library_preferences: HashMap<String, LibraryViewPreferences>,
+}
+
+fn parse_settings_bundle(text: &str) -> Result<SettingsBundle, String> {
+    let bundle: SettingsBundle = serde_json::from_str(text).map_err(|error| {
+        local_error(
+            "could_not_import_settings",
+            &[("detail", error.to_string())],
+        )
+    })?;
+    if bundle.app != SETTINGS_BUNDLE_APP || bundle.schema != SETTINGS_BUNDLE_SCHEMA {
+        return Err(local_error("settings_file_unsupported", &[]));
+    }
+    Ok(bundle)
+}
+
+#[tauri::command]
+pub(super) async fn export_settings_bundle(
+    title: String,
+    accept_label: String,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let Some(path) = portal::save_file(&title, &accept_label, "dmmgp-native-settings.json").await
+    else {
+        return Ok(None);
+    };
+    let settings = state.settings.lock().await.clone();
+    let game_configs = state.game_configs.lock().await.clone();
+    let library_preferences = match storage::read_json::<HashMap<String, LibraryViewPreferences>>(
+        &state.paths.config_file("library-view.json"),
+    ) {
+        storage::Loaded::Present(preferences) => preferences,
+        _ => HashMap::new(),
+    };
+    let bundle = SettingsBundle {
+        schema: SETTINGS_BUNDLE_SCHEMA,
+        app: SETTINGS_BUNDLE_APP.to_string(),
+        settings,
+        game_configs,
+        library_preferences,
+    };
+    let json = serde_json::to_string_pretty(&bundle).map_err(|error| {
+        local_error(
+            "could_not_export_settings",
+            &[("detail", error.to_string())],
+        )
+    })?;
+    fs::write(&path, json).map_err(|error| {
+        local_error(
+            "could_not_export_settings",
+            &[("detail", error.to_string())],
+        )
+    })?;
+    let _ = storage::restrict_permissions(std::path::Path::new(&path));
+    Ok(Some(path))
+}
+
+async fn apply_settings_bundle(state: &AppState, bundle: SettingsBundle) -> Result<(), String> {
+    let SettingsBundle {
+        settings: new_settings,
+        game_configs,
+        library_preferences,
+        ..
+    } = bundle;
+    let import_error =
+        |detail: String| local_error("could_not_import_settings", &[("detail", detail)]);
+
+    let mut settings = state.settings.lock().await;
+    let old_autostart_enabled = settings.autostart_enabled;
+    let autostart_changed = new_settings.autostart_enabled != old_autostart_enabled;
+    if autostart_changed && let Err(error) = autostart::set_enabled(new_settings.autostart_enabled)
+    {
+        return Err(import_error(error));
+    }
+    if let Err(error) = persist_settings(state, &new_settings) {
+        if autostart_changed {
+            let _ = autostart::set_enabled(old_autostart_enabled);
+        }
+        return Err(import_error(error));
+    }
+    CLOSE_TO_TRAY.store(new_settings.close_to_tray, Ordering::Relaxed);
+    *settings = new_settings;
+    drop(settings);
+
+    let mut configs = state.game_configs.lock().await;
+    if let Err(error) = persist_game_configs(state, &game_configs) {
+        return Err(import_error(error));
+    }
+    *configs = game_configs;
+    drop(configs);
+
+    if !library_preferences.is_empty() {
+        storage::write_json(
+            &state.paths.config_file("library-view.json"),
+            &library_preferences,
+            true,
+        )
+        .map_err(|error| import_error(error.to_string()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(super) async fn import_settings_bundle(
+    title: String,
+    accept_label: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let Some(path) = portal::pick_file(&title, &accept_label).await else {
+        return Ok(false);
+    };
+    let text = fs::read_to_string(&path).map_err(|error| {
+        local_error(
+            "could_not_import_settings",
+            &[("detail", error.to_string())],
+        )
+    })?;
+    let bundle = parse_settings_bundle(&text)?;
+    apply_settings_bundle(state.inner(), bundle).await?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -301,6 +473,53 @@ pub(super) fn open_data_folder(state: State<'_, AppState>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_bundle_requires_expected_app_and_schema() {
+        let valid = SettingsBundle {
+            schema: 1,
+            app: "dmmgp-native".to_string(),
+            settings: RunnerSettings::default(),
+            game_configs: HashMap::new(),
+            library_preferences: HashMap::new(),
+        };
+        let text = serde_json::to_string(&valid).unwrap();
+        assert!(parse_settings_bundle(&text).is_ok());
+
+        let wrong_app = serde_json::json!({
+            "schema": 1,
+            "app": "other-app",
+            "settings": serde_json::to_value(RunnerSettings::default()).unwrap()
+        })
+        .to_string();
+        assert!(parse_settings_bundle(&wrong_app).is_err());
+
+        let newer_schema = serde_json::json!({
+            "schema": 99,
+            "app": "dmmgp-native",
+            "settings": serde_json::to_value(RunnerSettings::default()).unwrap()
+        })
+        .to_string();
+        assert!(parse_settings_bundle(&newer_schema).is_err());
+    }
+
+    #[test]
+    fn settings_bundle_allows_missing_optional_maps() {
+        let mut value = serde_json::to_value(SettingsBundle {
+            schema: 1,
+            app: "dmmgp-native".to_string(),
+            settings: RunnerSettings::default(),
+            game_configs: HashMap::new(),
+            library_preferences: HashMap::new(),
+        })
+        .unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("game_configs");
+        object.remove("library_preferences");
+        let parsed = parse_settings_bundle(&value.to_string()).unwrap();
+        assert!(parsed.game_configs.is_empty());
+        assert!(parsed.library_preferences.is_empty());
+    }
 
     #[test]
     fn library_preferences_are_account_scoped_and_default_missing_fields() {

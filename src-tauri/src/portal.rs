@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use crate::api_error::local_error;
 
-use ashpd::desktop::file_chooser::{OpenFileRequest, SelectedFiles};
+use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest, SelectedFiles};
 use ashpd::desktop::game_mode::GameMode;
 use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
 use ashpd::desktop::notification::{Notification, NotificationProxy};
@@ -123,6 +123,140 @@ pub async fn pick_directory(
             let title = title.to_string();
             let current = current.map(str::to_string);
             move || pick_directory_cli(&title, current.as_deref())
+        })
+        .await
+        .ok()
+        .flatten(),
+    }
+}
+
+fn json_filter() -> FileFilter {
+    FileFilter::new("JSON")
+        .mimetype("application/json")
+        .glob("*.json")
+}
+
+async fn portal_save_file(
+    title: &str,
+    accept_label: &str,
+    suggested_name: &str,
+) -> Result<Option<String>, ashpd::Error> {
+    let request = SelectedFiles::save_file()
+        .title(title)
+        .accept_label(accept_label)
+        .current_name(suggested_name)
+        .modal(true)
+        .filter(json_filter());
+    let files = match request.send().await?.response() {
+        Ok(files) => files,
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(files
+        .uris()
+        .first()
+        .and_then(|uri| uri_to_path(uri.as_str()))
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+fn save_file_cli(title: &str, suggested_name: &str) -> Option<String> {
+    let output = Command::new("zenity")
+        .arg("--file-selection")
+        .arg("--save")
+        .arg("--confirm-overwrite")
+        .arg(format!("--title={title}"))
+        .arg(format!("--filename={suggested_name}"))
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    let output = Command::new("kdialog")
+        .arg("--getsavefilename")
+        .arg(suggested_name)
+        .arg("JSON (*.json)")
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    None
+}
+
+/// Ask for a destination file path through the portal, falling back to zenity/kdialog.
+pub async fn save_file(title: &str, accept_label: &str, suggested_name: &str) -> Option<String> {
+    match portal_save_file(title, accept_label, suggested_name).await {
+        Ok(picked) => picked,
+        Err(_) => tokio::task::spawn_blocking({
+            let title = title.to_string();
+            let suggested_name = suggested_name.to_string();
+            move || save_file_cli(&title, &suggested_name)
+        })
+        .await
+        .ok()
+        .flatten(),
+    }
+}
+
+async fn portal_pick_file(title: &str, accept_label: &str) -> Result<Option<String>, ashpd::Error> {
+    let request = SelectedFiles::open_file()
+        .title(title)
+        .accept_label(accept_label)
+        .modal(true)
+        .filter(json_filter());
+    let files = match request.send().await?.response() {
+        Ok(files) => files,
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(files
+        .uris()
+        .first()
+        .and_then(|uri| uri_to_path(uri.as_str()))
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+fn pick_file_cli(title: &str) -> Option<String> {
+    let output = Command::new("zenity")
+        .arg("--file-selection")
+        .arg(format!("--title={title}"))
+        .arg("--file-filter=JSON | *.json")
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    let output = Command::new("kdialog")
+        .arg("--getopenfilename")
+        .arg(".")
+        .arg("JSON (*.json)")
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    None
+}
+
+/// Pick an existing file through the portal, falling back to zenity/kdialog.
+pub async fn pick_file(title: &str, accept_label: &str) -> Option<String> {
+    match portal_pick_file(title, accept_label).await {
+        Ok(picked) => picked,
+        Err(_) => tokio::task::spawn_blocking({
+            let title = title.to_string();
+            move || pick_file_cli(&title)
         })
         .await
         .ok()

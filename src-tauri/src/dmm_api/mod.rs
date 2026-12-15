@@ -1,4 +1,5 @@
 use crate::api_error::{ApiError, local_error};
+use std::time::Duration;
 
 const API_BASE: &str = "https://apidgp-gameplayer.games.dmm.com";
 /// Notification/WS service. It answers plain HTTP too, but only with the
@@ -7,6 +8,91 @@ const WS_API_BASE: &str = "https://api-wsdgp.games.dmm.com";
 const DEFAULT_CLIENT_VERSION: &str = "5.5.29";
 /// The official client includes its Electron runtime version in the API User-Agent.
 const CLIENT_ELECTRON_VERSION: &str = "45.3.3";
+/// Total attempts for one request when the failure is worth retrying.
+const REQUEST_ATTEMPTS: usize = 3;
+
+fn build_user_agent(version: &str) -> String {
+    format!("DMMGamePlayer5-Win/{version} Electron/{CLIENT_ELECTRON_VERSION}")
+}
+
+fn client_headers(version: &str, user_agent: &str) -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "Client-App",
+        reqwest::header::HeaderValue::from_static("DMMGamePlayer5"),
+    );
+    if let Ok(hv) = reqwest::header::HeaderValue::from_str(version) {
+        headers.insert("Client-version", hv);
+    }
+    if let Ok(hv) = reqwest::header::HeaderValue::from_str(user_agent) {
+        headers.insert(reqwest::header::USER_AGENT, hv);
+    }
+    headers.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        reqwest::header::CONTENT_TYPE,
+        reqwest::header::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        "Sec-Fetch-Site",
+        reqwest::header::HeaderValue::from_static("none"),
+    );
+    headers.insert(
+        "Sec-Fetch-Mode",
+        reqwest::header::HeaderValue::from_static("no-cors"),
+    );
+    headers.insert(
+        "Sec-Fetch-Dest",
+        reqwest::header::HeaderValue::from_static("empty"),
+    );
+    headers.insert(
+        reqwest::header::ACCEPT_LANGUAGE,
+        reqwest::header::HeaderValue::from_static("ja"),
+    );
+    headers
+}
+
+pub(super) fn build_http_client(version: &str, user_agent: &str) -> reqwest::Client {
+    reqwest::Client::builder()
+        .default_headers(client_headers(version, user_agent))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default()
+}
+
+/// One request attempt failed in a way that another try may fix.
+fn is_retryable_status(status: u16) -> bool {
+    status == 429 || (500..600).contains(&status)
+}
+
+fn is_retryable_transport(error: &reqwest::Error) -> bool {
+    !error.is_decode() && !error.is_builder()
+}
+
+fn retry_delay(attempt: usize) -> Duration {
+    Duration::from_millis(250 * 3u64.pow(attempt.saturating_sub(1) as u32))
+}
+
+fn parse_latest_version(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some(raw) = line.strip_prefix("version:") else {
+            continue;
+        };
+        let value = raw.trim().trim_matches(['\'', '"']).trim();
+        let valid = !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            && value.bytes().any(|byte| byte.is_ascii_digit());
+        if valid {
+            return Some(value.to_string());
+        }
+        return None;
+    }
+    None
+}
 
 pub mod types;
 pub use types::*;
@@ -100,54 +186,12 @@ impl DmmClient {
         if let crate::storage::Loaded::Present(parsed) =
             crate::storage::read_json::<serde_json::Value>(&version_file)
             && let Some(v) = parsed["version"].as_str()
+            && parse_latest_version(&format!("version: {v}")).is_some()
         {
             version = v.to_string();
         }
-        let user_agent = format!(
-            "DMMGamePlayer5-Win/{} Electron/{}",
-            version, CLIENT_ELECTRON_VERSION
-        );
-
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            "Client-App",
-            reqwest::header::HeaderValue::from_static("DMMGamePlayer5"),
-        );
-        if let Ok(hv) = reqwest::header::HeaderValue::from_str(&version) {
-            headers.insert("Client-version", hv);
-        }
-        if let Ok(hv) = reqwest::header::HeaderValue::from_str(&user_agent) {
-            headers.insert(reqwest::header::USER_AGENT, hv);
-        }
-        headers.insert(
-            reqwest::header::ACCEPT,
-            reqwest::header::HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            reqwest::header::CONTENT_TYPE,
-            reqwest::header::HeaderValue::from_static("application/json"),
-        );
-        headers.insert(
-            "Sec-Fetch-Site",
-            reqwest::header::HeaderValue::from_static("none"),
-        );
-        headers.insert(
-            "Sec-Fetch-Mode",
-            reqwest::header::HeaderValue::from_static("no-cors"),
-        );
-        headers.insert(
-            "Sec-Fetch-Dest",
-            reqwest::header::HeaderValue::from_static("empty"),
-        );
-        headers.insert(
-            reqwest::header::ACCEPT_LANGUAGE,
-            reqwest::header::HeaderValue::from_static("ja"),
-        );
-
-        let http = reqwest::Client::builder()
-            .default_headers(headers)
-            .build()
-            .unwrap_or_default();
+        let user_agent = build_user_agent(&version);
+        let http = build_http_client(&version, &user_agent);
 
         let device_file = paths.config_file("device.json");
         let mut device = DeviceParams::default();
@@ -182,6 +226,12 @@ impl DmmClient {
             .map_err(|error| error.to_string())
     }
 
+    /// Rebuild the shared HTTP client after the client version changes, so default headers
+    /// (used by `post_v5` and any request that omits them) no longer carry the old version.
+    pub(super) fn rebuild_http_client(&mut self) {
+        self.http = build_http_client(&self.version, &self.user_agent);
+    }
+
     /// Shared authenticated POST for the endpoints that already use typed errors.
     pub(super) async fn post_v5(
         &self,
@@ -193,27 +243,54 @@ impl DmmClient {
             .access_token
             .as_ref()
             .ok_or(ApiError::NotLoggedIn)?;
-
-        let resp = self
-            .http
-            .post(format!("{}{}", API_BASE, endpoint))
-            .header("actauth", token)
-            .header("Cookie", "age_check_done=1")
-            .json(&body)
-            .send()
+        let url = format!("{}{}", API_BASE, endpoint);
+        self.post_json_with_retry(&url, endpoint, token, &body)
             .await
-            .map_err(|e| ApiError::transport(endpoint, &e))?;
+    }
 
-        let status = resp.status().as_u16();
-        let res: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| ApiError::transport(endpoint, &e))?;
+    /// POST JSON with a small bounded retry for transient network and server failures.
+    async fn post_json_with_retry(
+        &self,
+        url: &str,
+        endpoint: &str,
+        token: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let response = self
+                .http
+                .post(url)
+                .header("actauth", token)
+                .header("Cookie", "age_check_done=1")
+                .json(body)
+                .send()
+                .await;
+            let resp = match response {
+                Ok(resp) => resp,
+                Err(error) if attempt < REQUEST_ATTEMPTS && is_retryable_transport(&error) => {
+                    tokio::time::sleep(retry_delay(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(ApiError::transport(endpoint, &error)),
+            };
 
-        if res["result_code"].as_i64() == Some(100) {
-            return Ok(res["data"].clone());
+            let status = resp.status().as_u16();
+            if attempt < REQUEST_ATTEMPTS && is_retryable_status(status) {
+                tokio::time::sleep(retry_delay(attempt)).await;
+                continue;
+            }
+            let res: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| ApiError::transport(endpoint, &e))?;
+
+            if res["result_code"].as_i64() == Some(100) {
+                return Ok(res["data"].clone());
+            }
+            return Err(ApiError::classify(endpoint, status, &res));
         }
-        Err(ApiError::classify(endpoint, status, &res))
     }
 }
 
@@ -468,6 +545,47 @@ mod mission_user_action_tests {
             }))
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn user_agent_carries_the_client_version() {
+        assert_eq!(
+            build_user_agent("5.5.29"),
+            format!("DMMGamePlayer5-Win/5.5.29 Electron/{CLIENT_ELECTRON_VERSION}")
+        );
+    }
+
+    #[test]
+    fn client_headers_follow_the_version() {
+        let version = "5.6.0";
+        let user_agent = build_user_agent(version);
+        let headers = client_headers(version, &user_agent);
+        assert_eq!(headers["Client-App"], "DMMGamePlayer5");
+        assert_eq!(headers["Client-version"], version);
+        assert_eq!(headers[reqwest::header::USER_AGENT], user_agent.as_str());
+        assert_eq!(headers[reqwest::header::ACCEPT_LANGUAGE], "ja");
+    }
+
+    #[test]
+    fn only_transient_statuses_are_retryable() {
+        assert!(is_retryable_status(429));
+        assert!(is_retryable_status(500));
+        assert!(is_retryable_status(503));
+        assert!(!is_retryable_status(200));
+        assert!(!is_retryable_status(400));
+        assert!(!is_retryable_status(912));
+    }
+
+    #[test]
+    fn retry_delay_grows_with_each_attempt() {
+        assert_eq!(retry_delay(1), Duration::from_millis(250));
+        assert_eq!(retry_delay(2), Duration::from_millis(750));
+        assert_eq!(retry_delay(3), Duration::from_millis(2250));
     }
 }
 

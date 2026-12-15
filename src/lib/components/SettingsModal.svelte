@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from "#lib/api.js";
+  import { api, formatApiError } from "#lib/api.js";
   import { locale, locales, setLocale, t, type Locale } from "#lib/i18n.svelte";
   import { modalLayer, modalZ } from "#lib/modal-stack.svelte";
   import { notificationConfigLabel } from "#lib/notification-config-label.js";
@@ -39,6 +39,9 @@
     diagnostics,
     onLoadDiagnostics,
     onClearShelfCache,
+    settingsBusy,
+    onExportSettings,
+    onImportSettings,
     userSession,
     storeServicePreferenceSaving,
     serviceRadioVersion,
@@ -86,6 +89,9 @@
     diagnostics: DiagnosticsReport | null;
     onLoadDiagnostics: () => void;
     onClearShelfCache: () => void;
+    settingsBusy: boolean;
+    onExportSettings: () => void;
+    onImportSettings: () => void;
     userSession: UserSession;
     storeServicePreferenceSaving: boolean;
     serviceRadioVersion: number;
@@ -148,6 +154,28 @@
     const parsed = new Date(value);
     return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString(locale());
   }
+
+  let logText = $state("");
+  let logLoading = $state(false);
+  let logError = $state<string | null>(null);
+  let logLoaded = $state(false);
+
+  async function loadLog() {
+    logLoading = true;
+    logError = null;
+    try {
+      logText = await api.readLogTail(300);
+      logLoaded = true;
+    } catch (error) {
+      logError = formatApiError(error);
+    } finally {
+      logLoading = false;
+    }
+  }
+
+  $effect(() => {
+    if (settingsTab === "app" && !logLoaded && !logLoading) void loadLog();
+  });
 </script>
 
 <div
@@ -427,6 +455,14 @@
               {t("clear_cache")}
             </Button>
           </div>
+          <div class="winetricks-buttons-row">
+            <Button variant="flat" disabled={settingsBusy} onclick={onExportSettings}>
+              {t("export_settings")}
+            </Button>
+            <Button variant="flat" disabled={settingsBusy} onclick={onImportSettings}>
+              {t("import_settings")}
+            </Button>
+          </div>
         </section>
 
         <section class="settings-section">
@@ -554,6 +590,29 @@
             </Button>
           </div>
           <p class="form-hint">{t("config_folder", { path: diagnostics?.config_dir ?? "" })}</p>
+        </section>
+
+        <section class="settings-section">
+          <h4 class="settings-section-title">{t("log_viewer")}</h4>
+          <div class="winetricks-buttons-row">
+            <Button variant="flat" onclick={() => void loadLog()} disabled={logLoading}>
+              {t("refresh")}
+            </Button>
+            <Button variant="flat" onclick={() => void api.openLogFolder().catch(() => {})}>
+              <Icon name="folder" size={14} /> {t("open_log_folder")}
+            </Button>
+          </div>
+          {#if logError}
+            <p class="settings-error" role="alert">
+              {t("could_not_read_the_log", { detail: logError })}
+            </p>
+          {:else if logLoading}
+            <p class="form-hint">{t("loading")}</p>
+          {:else if logText.trim() === ""}
+            <p class="form-hint">{t("no_log_entries")}</p>
+          {:else}
+            <pre class="log-viewer">{logText}</pre>
+          {/if}
         </section>
       {/if}
 
@@ -940,6 +999,22 @@
     flex-direction: column;
     gap: 4px;
     font-size: 12px;
+  }
+
+  .log-viewer {
+    margin: 0;
+    padding: 8px;
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: 4px;
+    background: var(--dmm-surface-sunken);
+    font-family: var(--dmm-font-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .diagnostics-row {

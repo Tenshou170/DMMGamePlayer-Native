@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { locale, locales, setLocale, t, type Locale } from "#lib/i18n.svelte";
+  import { locale, t } from "#lib/i18n.svelte";
   import { onMount, onDestroy, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { api, formatApiError, isAuthExpired } from "#lib/api.js";
-  import { formatDmmComment } from "#lib/html.js";
   import { isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -15,8 +14,6 @@
   import LibraryView from "#lib/components/LibraryView.svelte";
   import SettingsModal from "#lib/components/SettingsModal.svelte";
   import StoreView from "#lib/components/StoreView.svelte";
-  import ThemedSelect from "#lib/components/ThemedSelect.svelte";
-  import Button from "#lib/components/Button.svelte";
   import MyPageView from "#lib/components/MyPageView.svelte";
   import AppDialogModal from "#lib/components/AppDialogModal.svelte";
   import AboutModal from "#lib/components/AboutModal.svelte";
@@ -28,7 +25,6 @@
   import FanzaWarningModal from "#lib/components/FanzaWarningModal.svelte";
   import LaunchNoticeModal from "#lib/components/LaunchNoticeModal.svelte";
   import NotificationModal from "#lib/components/NotificationModal.svelte";
-  import Icon from "#lib/components/Icon.svelte";
   import CouponView from "#lib/components/CouponView.svelte";
   import CatalogView from "#lib/components/CatalogView.svelte";
   import SubscriptionView from "#lib/components/SubscriptionView.svelte";
@@ -41,10 +37,47 @@
   import MissionModal from "#lib/components/MissionModal.svelte";
   import MissionDetailModal from "#lib/components/MissionDetailModal.svelte";
   import MissionPage from "#lib/components/MissionPage.svelte";
-  import PrefixTools from "#lib/components/PrefixTools.svelte";
-  import EnvPresets from "#lib/components/EnvPresets.svelte";
-  import { accessLabel, actionLabel, gameAccess, playedLabel, rankGaugePercent } from "#lib/gameMeta.js";
-  import { sanitizeHtml } from "#lib/html.js";
+  import PurchaseDisabledModal from "#lib/components/PurchaseDisabledModal.svelte";
+  import {
+    catalogCacheKey as buildCatalogCacheKey,
+    catalogOsParam as resolveCatalogOs,
+    filterCatalogItems as filterCatalogList,
+    type CatalogPage,
+  } from "#lib/app-shell/catalog.js";
+  import {
+    gameContextItems as buildGameContextItems,
+    storeContextItems as buildStoreContextItems,
+    type GameContextActions,
+  } from "#lib/app-shell/context-menu.js";
+  import {
+    etaLabel,
+    formatBytes,
+    type DownloadOptions,
+    type DownloadTask,
+  } from "#lib/app-shell/download.js";
+  import {
+    buildProductSearchFallbackUrl,
+    type PurchaseModalContext,
+  } from "#lib/app-shell/links.js";
+  import { NotificationsController } from "#lib/app-shell/notifications.svelte.js";
+  import {
+    hasClaimableMission,
+    missionProfileRegistrationUrl as buildMissionProfileRegistrationUrl,
+    missionRewardLabel as formatMissionRewardLabel,
+    missionRewardStatus as formatMissionRewardStatus,
+    missionUrl as buildMissionUrl,
+    supportUrl as appSupportUrl,
+  } from "#lib/app-shell/mission.js";
+  import {
+    HERO_AUDIO_STORAGE_KEY,
+    migrateLegacyRecentlyChecked,
+    parseRecentlyCheckedMap,
+    parseStoredHeroAudio,
+    readLegacyHeroAudio,
+    recentlyCheckedScope,
+    type StoredHeroAudio,
+  } from "#lib/app-shell/ui-state.js";
+  import { gameAccess } from "#lib/gameMeta.js";
   import {
     createDmmLinkRouter,
     gamesNewsUrl,
@@ -87,7 +120,6 @@
     GameShortcutState,
     MissionProgressions,
     NotificationItem,
-    NotificationConfig,
     ParsedDmmUri,
     RecentlyCheckedGame,
     RotationBanner,
@@ -134,7 +166,7 @@
    * DMM's protocol version (`version.json`, the `Client-version` header) — not this app's own
    * version. The API answers 912 when it lags, so it follows the published feed automatically.
    */
-  let dmmClientVersion = $state<string>("5.5.28");
+  let dmmClientVersion = $state<string>("5.5.29");
   let versionSuccessMsg = $state<string>("");
 
   // Caches for instant switching between DMM and FANZA
@@ -202,9 +234,10 @@
   let staleNotice = $state<{ label: string; at: number } | null>(null);
   let newItemsFloor = $state<"free" | "paid">("paid");
 
-  const RECENTLY_CHECKED_STORAGE_KEY = "dmmgp-native-recently-checked";
   let recentlyCheckedByScope = $state<Record<string, RecentlyCheckedGame[]>>({});
-  let recentGames = $derived(recentlyCheckedByScope[recentlyCheckedScope(isAdultMode)] ?? []);
+  let recentGames = $derived(
+    recentlyCheckedByScope[recentlyCheckedScope(userSession.user_id, isAdultMode)] ?? []
+  );
   let subscriptionBanners = $state<RotationBanner[]>([]);
   let subscriptionPicks = $state<HomeGameItem[]>([]);
   let subscriptionRecent = $state<HomeGameItem[]>([]);
@@ -277,15 +310,10 @@
 
   /** Live notification feed behind the 通知 page; the backend watcher pushes new entries
       through `notifications:new`. */
-  let notificationItems = $state<NotificationItem[]>([]);
-  // The badge on 通知 is always the unread share of that same feed, so the badge, the page's
-  // counts and the rows cannot disagree on any path.
-  let unreadNotifications = $derived(notificationItems.filter((n) => !n.is_read).length);
-  let notificationLoading = $state<boolean>(false);
-  let notificationError = $state<string | null>(null);
-  let notificationConfig = $state<NotificationConfig | null>(null);
-  let notificationConfigLoading = $state<boolean>(false);
-  let notificationConfigError = $state<string | null>(null);
+  const notifications = new NotificationsController({
+    getAccessToken: () => userSession.access_token,
+    setStatus: (message) => setStatus(message),
+  });
   let unlistenNotifications: (() => void) | null = null;
 
   /** Whether the launcher is on screen; the tray entry is 隠す/表示 depending on it. */
@@ -323,41 +351,53 @@
     showDetailGame = item;
   }
 
-  function recentlyCheckedScope(targetAdult: boolean) {
-    return `${encodeURIComponent(userSession.user_id ?? "guest")}:${
-      targetAdult ? "adult" : "general"
-    }`;
+  function applyStoredHeroAudio(audio: StoredHeroAudio | null): boolean {
+    if (!audio) return false;
+    if (audio.volume !== undefined) heroVolume = audio.volume;
+    if (audio.muted !== undefined) heroMuted = audio.muted;
+    return true;
   }
 
-  function isRecentlyCheckedGame(value: unknown): value is RecentlyCheckedGame {
-    if (!value || typeof value !== "object") return false;
-    const item = value as Record<string, unknown>;
-    return (
-      typeof item.product_id === "string" &&
-      typeof item.title === "string" &&
-      (typeof item.image_url === "string" || item.image_url === null) &&
-      typeof item.is_adult === "boolean"
-    );
-  }
-
-  function loadRecentlyCheckedGames(targetAdult = isAdultMode) {
-    if (typeof localStorage === "undefined") return;
-    const scope = recentlyCheckedScope(targetAdult);
+  async function loadUiState() {
+    let stored: Record<string, unknown> | null = null;
     try {
-      const raw = localStorage.getItem(`${RECENTLY_CHECKED_STORAGE_KEY}:${scope}`);
-      const stored: unknown = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(stored)) throw new Error("Recently checked data is not a list");
-      recentlyCheckedByScope[scope] = stored.filter(isRecentlyCheckedGame).slice(0, 7);
+      stored = await api.loadUiState();
     } catch (error) {
-      console.error("Could not load recently checked games:", error);
-      setStatus(t("could_not_load_recent_games"), 8000);
-      recentlyCheckedByScope[scope] = [];
+      console.error("Could not load UI state:", error);
+      setStatus(t("could_not_load_ui_state"), 8000);
     }
+    if (!stored) {
+      // Backend unavailable (browser preview): read the old localStorage values read-only.
+      applyStoredHeroAudio(parseStoredHeroAudio(readLegacyHeroAudio()));
+      uiStateLoaded = false;
+      return;
+    }
+    let migrated = false;
+    if (stored.recently_checked !== undefined) {
+      recentlyCheckedByScope = parseRecentlyCheckedMap(stored.recently_checked);
+    } else {
+      const legacy = migrateLegacyRecentlyChecked();
+      recentlyCheckedByScope = legacy.map;
+      migrated = legacy.migrated;
+    }
+    if (stored.hero_audio !== undefined) {
+      applyStoredHeroAudio(parseStoredHeroAudio(stored.hero_audio));
+    } else {
+      if (applyStoredHeroAudio(parseStoredHeroAudio(readLegacyHeroAudio()))) {
+        migrated = true;
+        try {
+          localStorage.removeItem(HERO_AUDIO_STORAGE_KEY);
+        } catch {
+          /* storage unavailable */
+        }
+      }
+    }
+    uiStateLoaded = true;
+    if (migrated) scheduleUiStateSave();
   }
 
   function recordRecentlyCheckedGame(item: HomeGameItem) {
-    if (typeof localStorage === "undefined") return;
-    const scope = recentlyCheckedScope(item.is_adult);
+    const scope = recentlyCheckedScope(userSession.user_id, item.is_adult);
     const checked: RecentlyCheckedGame = {
       product_id: item.product_id,
       title: item.title,
@@ -370,12 +410,7 @@
       ...existing.filter((game) => game.product_id !== item.product_id),
     ].slice(0, 7);
     recentlyCheckedByScope[scope] = next;
-    try {
-      localStorage.setItem(`${RECENTLY_CHECKED_STORAGE_KEY}:${scope}`, JSON.stringify(next));
-    } catch (error) {
-      console.error("Could not save recently checked games:", error);
-      setStatus(t("could_not_save_recent_games"), 8000);
-    }
+    scheduleUiStateSave();
   }
 
   async function loadLibraryViewPreferences() {
@@ -476,51 +511,30 @@
 
   let catalogPageCount = $derived(Math.max(1, Math.ceil(catalogTotal / CATALOG_PAGE_SIZE)));
 
-  /** `os` is a server-side filter (`win` / `mac`); empty means every OS. */
-  function catalogOsParam(): string {
-    return catalogOs === "windows" ? "win" : catalogOs === "mac" ? "mac" : "";
+  function filterCatalogItems(list: HomeGameItem[]): HomeGameItem[] {
+    return filterCatalogList(list, { floor: catalogFloor, playType: catalogPlayType });
   }
 
-  /**
-   * Paid-floor responses can contain zero-priced items, so hide them alongside the local
-   * play-type filter. Supported OS stays server-side to keep paging and totals consistent.
-   */
-  function filterCatalogItems(list: HomeGameItem[]): HomeGameItem[] {
-    const paidItems =
-      catalogFloor === "paid" ? list.filter((item) => item.price != null && item.price > 0) : list;
-    if (catalogPlayType === "all") return paidItems;
-    return paidItems.filter((item) =>
-      catalogPlayType === "download"
-        ? (item.platform_name || "ダウンロード") === "ダウンロード"
-        : item.platform_name === "ブラウザ"
-    );
+  function catalogOsParam(): string {
+    return resolveCatalogOs(catalogOs);
   }
 
   let catalogVisible = $derived(filterCatalogItems(catalogItems));
 
-  /** One loaded catalogue page, cached so paging back and forth is instant. */
-  type CatalogPage = {
-    items: HomeGameItem[];
-    total: number;
-    pageTitle: string | null;
-    makerFacets: FacetOption[];
-    genreFacets: FacetOption[];
-    page: number;
-  };
   const catalogCache = new Map<string, CatalogPage>();
   const catalogPrefetching = new Set<string>();
 
   function catalogCacheKey(page: number): string {
-    return [
-      catalogFloor,
-      catalogSort,
-      catalogKeyword.trim(),
-      catalogGenre,
-      catalogMaker,
-      catalogOsParam(),
-      isAdultMode ? "adult" : "general",
+    return buildCatalogCacheKey({
+      floor: catalogFloor,
+      sort: catalogSort,
+      keyword: catalogKeyword,
+      genre: catalogGenre,
+      maker: catalogMaker,
+      os: catalogOs,
+      isAdult: isAdultMode,
       page,
-    ].join("|");
+    });
   }
 
   function applyCatalogPage(data: CatalogPage) {
@@ -554,6 +568,16 @@
     }
   }
 
+  /** Keyboard shortcut: focus the search box of the visible page, when it has one. */
+  function focusActiveSearch() {
+    const input = document.querySelector<HTMLInputElement>(
+      ".store-keyword-input, .catalog-search input[type='search'], .library-search input[type='search'], input[type='search']"
+    );
+    if (!input || input.offsetParent === null) return;
+    input.focus();
+    input.select();
+  }
+
   /** Primary card action: same rules the badge shows (browser / 遊び放題 / 有料 / 無料). */
   function handleStoreAction(item: HomeGameItem) {
     switch (gameAccess(item)) {
@@ -581,14 +605,6 @@
         else void openDownloadModalForGame(homeToGameItem(item));
       }
     }
-  }
-
-  function buildProductSearchFallbackUrl(title: string | undefined, isAdult: boolean): string {
-    const host = isAdult ? "https://www.dmm.co.jp" : "https://www.dmm.com";
-    const cleaned = title?.trim().replace(/\//g, " ");
-    return cleaned
-      ? `${host}/search/=/searchstr=${encodeURIComponent(cleaned)}/n1=FgRCW19Z/`
-      : `${storeHost(isAdult)}/`;
   }
 
   function showPurchaseDisabledModal(options: {
@@ -779,6 +795,7 @@
   });
   let showLoginModal = $state<boolean>(false);
   let showSettingsModal = $state<boolean>(false);
+  let settingsTransferBusy = $state<boolean>(false);
   /** First-launch setup, shown until `onboarding_complete` is stored. */
   let showOnboarding = $state<boolean>(false);
   /** 表示サービス = FANZA GAMES asks for confirmation first, like the official client. */
@@ -804,12 +821,7 @@
   let showCouponModal = $state<boolean>(false);
   /** 通知 is a dialog over whatever page is open, like the official client's notification panel. */
   let showNotificationsModal = $state<boolean>(false);
-  let purchaseModalContext = $state<{
-    title?: string;
-    url?: string | null;
-    urlPromise?: Promise<string> | null;
-    isAdult?: boolean;
-  } | null>(null);
+  let purchaseModalContext = $state<PurchaseModalContext | null>(null);
   /** Per-game configs, used to tell a self-downloaded install from a linked external folder. */
   let gameConfigMap = $state<Record<string, GameCustomConfig>>({});
 
@@ -994,45 +1006,19 @@
   }
 
   function missionUrl(path: "/medal/" | "/medal/history/"): string {
-    const host = isAdultMode
-      ? "https://mission.games.dmm.co.jp"
-      : "https://mission.games.dmm.com";
-    return `${host}${path}`;
+    return buildMissionUrl(isAdultMode, path);
   }
 
   function missionProfileRegistrationUrl(): string {
-    const host = isAdultMode
-      ? "https://personal.games.dmm.co.jp"
-      : "https://personal.games.dmm.com";
-    return `${host}/profile/regist/`;
+    return buildMissionProfileRegistrationUrl(isAdultMode);
   }
 
   function supportUrl(): string {
-    // `/v5/startup` advertises app-gameplayer.dmm.com/help, which answers 403 to browsers;
-    // the public help centre is the only usable destination.
-    return "https://support.dmm.com/";
+    return appSupportUrl();
   }
 
   // Download State. The backend runs one install at a time, so the dock lists every task and
   // the ones still waiting stay visibly 待機中 instead of fighting over the progress bar.
-  type DownloadTask = DownloadProgress & {
-    queued?: boolean;
-    /** The run ended with an error; the row stays until 再試行 or 閉じる. */
-    failed?: boolean;
-    /** The install finished; the row lingers with 起動 / フォルダを開く. */
-    completed?: boolean;
-    /** `/v5/launch` needs the same `game_type` the install used. */
-    game_type?: string;
-  };
-
-  /** What 再試行 restarts: the exact options the install was originally started with. */
-  type DownloadOptions = {
-    gameType: string;
-    installPathOverride: string | null;
-    createShortcut: boolean;
-    addToMenu: boolean;
-    launchAfter: boolean;
-  };
 
   let downloadTasks = $state<DownloadTask[]>([]);
   let downloadTaskOptions = $state<Record<string, DownloadOptions>>({});
@@ -1160,21 +1146,9 @@
       /* older backend without the command */
     }
 
-    try {
-      // Hero video audio is a user preference, not per-slide state.
-      const savedAudio = JSON.parse(localStorage.getItem("dmm-hero-audio") ?? "null") as {
-        volume?: number;
-        muted?: boolean;
-      } | null;
-      if (savedAudio) {
-        if (typeof savedAudio.volume === "number") {
-          heroVolume = Math.min(1, Math.max(0, savedAudio.volume));
-        }
-        if (typeof savedAudio.muted === "boolean") heroMuted = savedAudio.muted;
-      }
-    } catch {
-      /* no stored preference yet */
-    }
+    // Recently checked games and hero audio live in XDG config; migrate the old localStorage
+    // keys once when the backend has no value yet.
+    await loadUiState();
 
     // Separate from the event bridge below: a missing window handle must not skip the listeners.
     try {
@@ -1202,6 +1176,13 @@
       await listen<boolean>("window-visibility", (event) => {
         windowVisible = event.payload;
       });
+      await listen<string>("launcher-version-updated", (event) => {
+        const version = event.payload;
+        if (!version) return;
+        dmmClientVersion = version;
+        versionSuccessMsg = t("dmm_client_version_updated_to_v", { version });
+        setTimeout(() => (versionSuccessMsg = ""), 6000);
+      });
       // Closing to the tray can be invisible on panels without an appindicator extension.
       let trayNoticeShown = false;
       await listen("window-hidden-to-tray", () => {
@@ -1220,7 +1201,10 @@
     }
 
     try {
-      const publishedVersionRequest = api.checkLauncherUpdate().catch(() => null);
+      const publishedVersionRequest = api.syncLauncherVersion().catch((error) => {
+        console.error("Could not sync the DMM client compatibility version:", error);
+        return null;
+      });
       // These reads do not depend on one another, so avoid serial IPC and Steam filesystem scans.
       const [ver, loggedIn, scannedRunners, loadedSettings] = await Promise.all([
         api.getLauncherVersion(),
@@ -1232,15 +1216,10 @@
       const publishedVersion = await publishedVersionRequest;
       // The DMM client version is plumbing, not a software update: an old string makes the API
       // answer 912, so adopt the published one right away and only report that it changed.
-      if (publishedVersion && publishedVersion !== dmmClientVersion) {
-        try {
-          await api.applyLauncherUpdate(publishedVersion);
-          dmmClientVersion = publishedVersion;
-          versionSuccessMsg = t("dmm_client_version_updated_to_v", { version: publishedVersion });
-          setTimeout(() => (versionSuccessMsg = ""), 6000);
-        } catch (e) {
-          console.error("Could not adopt the published DMM client version:", e);
-        }
+      if (publishedVersion) {
+        dmmClientVersion = publishedVersion;
+        versionSuccessMsg = t("dmm_client_version_updated_to_v", { version: publishedVersion });
+        setTimeout(() => (versionSuccessMsg = ""), 6000);
       }
 
       let startupInfoRequest: Promise<StartupInfo | null> = Promise.resolve(null);
@@ -1261,7 +1240,6 @@
         gamesLoadRequest = loadGames();
         startupInfoRequest = api.getStartupInfo().catch(() => null);
       }
-      loadRecentlyCheckedGames();
 
       // 3. Load Runners & System Settings
       runners = scannedRunners;
@@ -1312,17 +1290,11 @@
       void loadSubscriptionContent();
       void loadMissionContent();
       void loadUpdateInfos();
-      void loadNotifications();
+      void notifications.load();
       // New notifications arrive from the backend watcher (60 s poll of the
       // notification host): refresh the badge and merge them into the open feed.
       void listen<NotificationItem[]>("notifications:new", (event) => {
-        const incoming = event.payload ?? [];
-        if (incoming.length === 0) return;
-        const ids = new Set(incoming.map((n) => n.id));
-        notificationItems = [
-          ...incoming,
-          ...notificationItems.filter((n) => !ids.has(n.id)),
-        ];
+        notifications.mergeIncoming(event.payload ?? []);
       }).then((unlisten) => {
         unlistenNotifications = unlisten;
       });
@@ -1464,134 +1436,7 @@
     showUserDropdown = false;
     showNotificationsModal = true;
     // Re-read on every open: anything the watcher has not delivered yet still shows up.
-    void loadNotifications();
-  }
-
-  async function loadNotifications() {
-    // The feed needs the service_token from /v5/userinfo, so a signed-out launcher has no
-    // notifications to show — that is an empty state, not a request failure to report.
-    if (!userSession.access_token) {
-      notificationItems = [];
-      notificationError = null;
-      notificationLoading = false;
-      return;
-    }
-    // A refresh keeps the feed that is already on screen; only an empty one needs “loading”.
-    notificationLoading = notificationItems.length === 0;
-    notificationError = null;
-    try {
-      notificationItems = await api.getNotifications();
-    } catch (e) {
-      console.error("Error loading notifications:", e);
-      // The last successful feed stays on screen, so a failed refresh reports itself without
-      // rewriting the rows or the badge.
-      notificationError = formatApiError(e);
-    } finally {
-      notificationLoading = false;
-    }
-  }
-
-  async function loadNotificationConfig() {
-    if (!userSession.access_token) {
-      notificationConfig = null;
-      notificationConfigError = null;
-      return;
-    }
-    notificationConfigLoading = true;
-    notificationConfigError = null;
-    try {
-      notificationConfig = await api.getNotificationConfig();
-    } catch (e) {
-      notificationConfigError = formatApiError(e);
-    } finally {
-      notificationConfigLoading = false;
-    }
-  }
-
-  async function allowAllNotificationGenres() {
-    notificationConfigLoading = true;
-    notificationConfigError = null;
-    try {
-      await api.allowAllNotifications();
-      await loadNotificationConfig();
-      setStatus(t("notification_settings_updated"));
-    } catch (e) {
-      notificationConfigError = formatApiError(e);
-    } finally {
-      notificationConfigLoading = false;
-    }
-  }
-
-  async function updateNotificationPreference(
-    item: NotificationConfig["items"][number],
-    allowed: number,
-  ) {
-    notificationConfigLoading = true;
-    notificationConfigError = null;
-    try {
-      await api.updateNotificationConfig(item.genre, allowed);
-      notificationConfig = await api.getNotificationConfig();
-      setStatus(t("notification_settings_updated"));
-    } catch (e) {
-      notificationConfigError = formatApiError(e);
-    } finally {
-      notificationConfigLoading = false;
-    }
-  }
-
-  /**
-   * Mark one notification read on DMM, then mirror it locally.
-   *
-   * `/updateUserNotification` reports acceptance per id, so an entry only flips to read when the
-   * service actually took it: a refused or failed call keeps it unread, which keeps the badge and
-   * the 未読 count honest instead of claiming DMM agreed.
-   */
-  async function markNotificationRead(id: number) {
-    try {
-      const marked = await api.markNotificationsRead([id]);
-      if (marked === 0) {
-        setStatus(t("could_not_mark_as_read"));
-        return;
-      }
-    } catch (e) {
-      console.error("Failed to mark notification read:", e);
-      setStatus(t("could_not_mark_as_read"));
-      return;
-    }
-    notificationItems = notificationItems.map((n) =>
-      n.id === id ? { ...n, is_read: true } : n
-    );
-  }
-
-  async function markAllNotificationsRead(ids: number[]) {
-    const unreadIds = ids.filter((id) =>
-      notificationItems.some((item) => item.id === id && !item.is_read)
-    );
-    if (unreadIds.length === 0) return;
-    try {
-      const marked = await api.markNotificationsRead(unreadIds);
-      if (marked !== unreadIds.length) {
-        await loadNotifications();
-        setStatus(
-          marked > 0
-            ? t("notifications_marked_read_partial", {
-                count: marked,
-                total: unreadIds.length,
-              })
-            : t("could_not_mark_as_read"),
-        );
-        return;
-      }
-      const markedIds = new Set(unreadIds);
-      notificationItems = notificationItems.map((item) =>
-        markedIds.has(item.id) ? { ...item, is_read: true } : item
-      );
-      setStatus(t("all_notifications_marked_read"));
-    } catch (e) {
-      console.error("Failed to mark all notifications read:", e);
-      await loadNotifications();
-      setStatus(formatApiError(e));
-    }
+    void notifications.load();
   }
 
   async function loadBrowserGames() {
@@ -1819,11 +1664,9 @@
   });
 
   $effect(() => {
-    try {
-      localStorage.setItem("dmm-hero-audio", JSON.stringify({ volume: heroVolume, muted: heroMuted }));
-    } catch {
-      /* storage can be unavailable in a sandboxed preview */
-    }
+    void heroVolume;
+    void heroMuted;
+    scheduleUiStateSave();
   });
 
   function toggleHeroMute() {
@@ -1855,6 +1698,7 @@
     stopHeroTimer();
     unlistenNotifications?.();
     if (libraryPreferencesSaveTimer) clearTimeout(libraryPreferencesSaveTimer);
+    if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer);
     for (const timer of downloadRowTimers.values()) clearTimeout(timer);
     downloadRowTimers.clear();
   });
@@ -1862,7 +1706,6 @@
   function setAdultMode(targetAdult: boolean, refreshContent = true) {
     if (isAdultMode === targetAdult) return;
     isAdultMode = targetAdult;
-    loadRecentlyCheckedGames(targetAdult);
     staleNotice = null;
     fanzaBlocked = false;
 
@@ -2246,6 +2089,35 @@
   let uiCacheTimer: ReturnType<typeof setTimeout> | null = null;
   let uiCacheWriteQueue: Promise<void> = Promise.resolve();
   let uiCacheSaveFailed = false;
+
+  // UI state (recently checked games, hero audio) persists in XDG config, not localStorage.
+  let uiStateLoaded = false;
+  let uiStateSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let uiStateWriteQueue: Promise<void> = Promise.resolve();
+
+  function scheduleUiStateSave() {
+    if (!uiStateLoaded) return;
+    if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer);
+    uiStateSaveTimer = setTimeout(() => {
+      uiStateSaveTimer = null;
+      const recentSnapshot: Record<string, RecentlyCheckedGame[]> = {};
+      for (const [scope, list] of Object.entries(recentlyCheckedByScope)) {
+        recentSnapshot[scope] = list.map((item) => ({ ...item }));
+      }
+      const snapshot = {
+        recently_checked: recentSnapshot,
+        hero_audio: { volume: heroVolume, muted: heroMuted },
+      };
+      uiStateWriteQueue = uiStateWriteQueue.then(async () => {
+        try {
+          await api.saveUiState(snapshot);
+        } catch (error) {
+          console.error("Could not save UI state:", error);
+          setStatus(t("could_not_save_ui_state"), 8000);
+        }
+      });
+    }, 400);
+  }
   let genericBannerRequestSeq = 0;
   let recommendGamesRequestSeq = 0;
   let newItemsRequestSeq = 0;
@@ -2628,24 +2500,11 @@
     dmm_point: number;
     gr_point: number;
   }): string {
-    const parts: string[] = [];
-    if (reward.m_medal) {
-      parts.push(t("mission_medal_amount", { amount: reward.m_medal }));
-    }
-    if (reward.dmm_point) {
-      parts.push(t("mission_dmm_point_amount", { amount: reward.dmm_point }));
-    }
-    if (reward.gr_point) {
-      parts.push(t("mission_gr_point_amount", { amount: reward.gr_point }));
-    }
-    return parts.join(" / ") || t("none");
+    return formatMissionRewardLabel(reward, t);
   }
 
   function missionRewardStatus(reward: MissionClaimReward): string {
-    return t(
-      reward.partially_failed ? "mission_rewards_partially_received" : "reward_received",
-      { reward: missionRewardLabel(reward) }
-    );
+    return formatMissionRewardStatus(reward, t);
   }
 
   /** 受取 — account-changing, so only from an explicit mission button. */
@@ -3033,7 +2892,6 @@
       void checkDocumentAgreement();
       void syncAccountStartupPage();
       setAdultMode(userSession.is_store_start_to_adult ?? false, false);
-      loadRecentlyCheckedGames();
       // The session may now belong to a different account than the cached shelves.
       resetAccountScopedView();
       await loadGames();
@@ -3092,7 +2950,6 @@
     };
     libraryPreferencesLoaded = false;
     await loadLibraryViewPreferences();
-    loadRecentlyCheckedGames();
     documentAgreementCheckSequence += 1;
     documentAgreementPrompt = null;
     documentAgreementCheckError = null;
@@ -3115,8 +2972,7 @@
     missionHeadline = null;
     missionProgressions = null;
     userRank = null;
-    notificationItems = [];
-    notificationError = null;
+    notifications.reset();
     missionCache.clear();
     subscriptionCache.clear();
     subscriptionBanners = [];
@@ -3241,7 +3097,7 @@
     if (tab === "game") void loadD3dStatus();
     if (tab === "app") {
       void loadDiagnostics();
-      if (!notificationConfig && !notificationConfigLoading) void loadNotificationConfig();
+      if (!notifications.config && !notifications.configLoading) void notifications.loadConfig();
     }
   }
 
@@ -3355,6 +3211,38 @@
 
     showSettingsModal = false;
     setStatus(t("saved_environment_settings"));
+  }
+
+  async function exportSettingsBundle() {
+    if (settingsTransferBusy) return;
+    settingsTransferBusy = true;
+    try {
+      const path = await api.exportSettingsBundle(t("export_settings"), t("save"));
+      if (path) setStatus(t("settings_exported_to", { path }), 8000);
+    } catch (error) {
+      void showAppAlert(formatApiError(error));
+    } finally {
+      settingsTransferBusy = false;
+    }
+  }
+
+  async function importSettingsBundle() {
+    if (settingsTransferBusy) return;
+    if (!(await showAppConfirm(t("import_settings_confirm")))) return;
+    settingsTransferBusy = true;
+    try {
+      const imported = await api.importSettingsBundle(t("import_settings"), t("select"));
+      if (!imported) return;
+      settings = await api.getSettings();
+      await refreshGameConfigs();
+      await loadLibraryViewPreferences();
+      await loadDiagnostics();
+      setStatus(t("settings_imported"));
+    } catch (error) {
+      void showAppAlert(formatApiError(error));
+    } finally {
+      settingsTransferBusy = false;
+    }
   }
 
   async function handleBrowseGlobalWinePrefix() {
@@ -3795,15 +3683,6 @@
     } catch (e) {
       winetricksStatus = t("error", { message: formatApiError(e) });
     }
-  }
-
-  function formatBytes(bytes: number): string {
-    if (!bytes || bytes <= 0) return "0 MB";
-    const mb = bytes / (1024 * 1024);
-    if (mb >= 1000) {
-      return `${(mb / 1024).toFixed(2)} GB`;
-    }
-    return `${mb.toFixed(1)} MB`;
   }
 
   async function openGameProperties(game: GameItem) {
@@ -4336,143 +4215,54 @@
     );
   }
 
+  function gameContextActions(game: GameItem, installed: boolean): GameContextActions {
+    return {
+      installed,
+      togglePin: (target) => void toggleGamePin(target),
+      hideFromMyGames: (target) => void hideGameFromMyGames(target),
+      showInfo: (target) => showGameInfo(target),
+      openDownload: (target) => void openDownloadModalForGame(target),
+      linkExistingInstall: (target) => void linkExistingInstall(target),
+      launch: (target) => void triggerLaunch(target),
+      checkUpdate: (target) => void checkAndUpdateGame(target),
+      verifyFiles: (target) => void verifyGameFiles(target),
+      openProperties: (target) => void openGameProperties(target),
+      openFolder: (target) => void openGameFolder(target),
+      createShortcuts: (target) => void createGameShortcuts(target),
+      uninstall: (target) => void uninstallGame(target),
+      resendSerial: (target) => void resendSerial(target),
+      showModuleUnavailable: () =>
+        void showAppAlert(t("external_modules_linux_unavailable_detail")),
+      removeFromMyGames: (target) => void removeGameFromMyGames(target),
+    };
+  }
+
   /** Menu entries follow the installed state first, then the title's own action flags. */
   function gameContextItems(
     game: GameItem,
     actions?: ProductActions | null,
     actionsPending = false,
   ): ContextMenuItem[] {
-    const installed = installedSet.has(game.product_id);
-    // The endpoint falls back to all-false when it cannot be reached; an all-false answer must
-    // not empty the menu, so gating only applies once at least one flag is set.
-    const flags =
-      actions &&
-      (actions.is_create_shortcut ||
-        actions.is_file_check ||
-        actions.is_uninstall ||
-        actions.is_disp_installed_dir ||
-        actions.is_resend_serial ||
-        actions.is_module_install)
-        ? actions
-        : null;
-    const items: ContextMenuItem[] = [
-      {
-        icon: "pin",
-        label: game.is_favorite ? t("unpin_from_top") : t("pin_to_top"),
-        action: () => void toggleGamePin(game),
-      },
-      { icon: "eye-off", label: t("hide_in_my_games_2"), action: () => void hideGameFromMyGames(game) },
-      { icon: "info", label: t("game_info"), action: () => showGameInfo(game) },
-      { separator: true, label: "" },
-    ];
-
-    if (!installed) {
-      // Nothing below applies before the game is on disk.
-      items.push({
-        icon: "download",
-        label: t("downloads"),
-        action: () => void openDownloadModalForGame(game),
-      });
-      items.push({
-        icon: "folder",
-        label: t("choose_existing_install"),
-        action: () => void linkExistingInstall(game),
-      });
-    } else {
-      items.push({ icon: "play", label: t("play_2"), action: () => void triggerLaunch(game) });
-      items.push({
-        icon: "refresh",
-        label: t("check_for_updates"),
-        action: () => void checkAndUpdateGame(game),
-      });
-      if (flags?.is_file_check !== false) {
-        items.push({
-          icon: "check",
-          label: t("verify_game_files"),
-          disabled: actionsPending,
-          action: () => void verifyGameFiles(game),
-        });
-      }
-      items.push({
-        icon: "settings",
-        label: t("launch_settings"),
-        action: () => void openGameProperties(game),
-      });
-      if (flags?.is_disp_installed_dir !== false) {
-        items.push({
-          icon: "folder",
-          label: t("open_install_folder"),
-          disabled: actionsPending,
-          action: () => void openGameFolder(game),
-        });
-      }
-      if (flags?.is_create_shortcut !== false) {
-        items.push({
-          icon: "external",
-          label: t("create_shortcut"),
-          disabled: actionsPending,
-          action: () => void createGameShortcuts(game),
-        });
-      }
-      if (flags?.is_uninstall !== false) {
-        items.push({ separator: true, label: "" });
-        items.push({
-          icon: "trash",
-          label: t("uninstall"),
-          danger: true,
-          disabled: actionsPending,
-          action: () => void uninstallGame(game),
-        });
-      }
-    }
-
-    if (flags?.is_resend_serial) {
-      items.push({
-        icon: "external",
-        label: t("resend_serial_code"),
-        disabled: actionsPending,
-        action: () => void resendSerial(game),
-      });
-    }
-    if (installed && flags?.is_module_install) {
-      items.push({
-        icon: "info",
-        label: t("external_modules_linux_unavailable"),
-        action: () => void showAppAlert(t("external_modules_linux_unavailable_detail")),
-      });
-    }
-
-    items.push({ separator: true, label: "" });
-    items.push({
-      icon: "block",
-      label: t("remove_from_my_games_2"),
-      danger: true,
-      action: () => void removeGameFromMyGames(game),
-    });
-    return items;
+    return buildGameContextItems(
+      game,
+      actions,
+      actionsPending,
+      gameContextActions(game, installedSet.has(game.product_id)),
+      t,
+    );
   }
 
   function storeContextItems(item: HomeGameItem): ContextMenuItem[] {
-    const access = gameAccess(item);
-    const installed = installedSet.has(item.product_id);
-    // Same handler the card's button uses, so the menu cannot drift from the CTA:
-    // browser titles open their page, paid ones go to the basket, the rest download.
-    const items: ContextMenuItem[] = [
-      { icon: "info", label: t("view_details"), action: () => openDetail(item) },
+    return buildStoreContextItems(
+      item,
       {
-        icon: access === "browser" ? "external" : access === "paid" ? "cart" : "download",
-        label: t(actionLabel(item, installed)),
-        action: () => handleStoreAction(item),
+        installed: installedSet.has(item.product_id),
+        openDetail,
+        handleStoreAction,
+        openExternal: (url) => void launchExternalUrl(url),
       },
-    ];
-    // Browser titles expose a public detail page; install-only titles do not.
-    if (item.link_url && /^https?:\/\//i.test(item.link_url)) {
-      items.push({
-        label: t("open_store_page"),
-        action: () => void launchExternalUrl(item.link_url as string),
-      });
-    }
-    return items;
+      t,
+    );
   }
 
   /** Replaces the WebView's stock menu everywhere; the app supplies its own items. */
@@ -4508,22 +4298,6 @@
       { label: t("settings_2"), action: () => (showSettingsModal = true) },
       { label: t("my_page"), action: () => selectTab("mypage") },
     ]);
-  }
-
-  /** Remaining time from the live speed, as H:MM:SS (locale-neutral). */
-  function etaLabel(task: DownloadTask): string {
-    if (task.queued || task.is_paused || task.speed_mbps <= 0) return "";
-    if (task.total_bytes <= task.downloaded_bytes) return "";
-    const seconds = Math.round(
-      (task.total_bytes - task.downloaded_bytes) / (task.speed_mbps * 1_000_000)
-    );
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const rest = seconds % 60;
-    if (hours > 0) {
-      return `${hours}:${minutes.toString().padStart(2, "0")}:${rest.toString().padStart(2, "0")}`;
-    }
-    return `${minutes}:${rest.toString().padStart(2, "0")}`;
   }
 
   async function togglePauseTask(task: DownloadTask) {
@@ -4591,7 +4365,7 @@
         loadPrerelease(),
         loadUserRank(),
         loadMissionProgressions(),
-        loadNotifications(),
+        notifications.load(),
       ];
       if (activeTab !== "mission") tasks.push(loadMissionHeadline());
       if (userSession.access_token) {
@@ -4656,6 +4430,34 @@
     showUserDropdown = false;
   }}
   onkeydown={(e) => {
+    // Global shortcuts: Ctrl/Cmd+1..6 switch pages, Ctrl/Cmd+K focuses search,
+    // and Ctrl/Cmd+, opens settings. Dialogs keep ownership while one is in front.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !topModalId()) {
+      if (e.key === ",") {
+        e.preventDefault();
+        openSettingsTab("app");
+        showSettingsModal = true;
+        return;
+      }
+      if ((e.key === "k" || e.key === "K") && !e.shiftKey) {
+        e.preventDefault();
+        focusActiveSearch();
+        return;
+      }
+      if (!e.shiftKey && /^[1-6]$/.test(e.key)) {
+        e.preventDefault();
+        const tabs = [
+          "store",
+          "mygames",
+          "gamelist",
+          "subscription",
+          "mission",
+          "mypage",
+        ] as const;
+        selectTab(tabs[Number(e.key) - 1]);
+        return;
+      }
+    }
     if (e.key === "Escape") {
       if (contextMenu) {
         contextMenu = null;
@@ -4763,7 +4565,7 @@
     {activeTab}
     {reloading}
     {showNotificationsModal}
-    {unreadNotifications}
+    unreadNotifications={notifications.unread}
     {userSession}
     {userRank}
     {showUserDropdown}
@@ -4973,11 +4775,7 @@
         openExternalUrl={openExternalUrl}
         missionUrl={missionUrl}
         supportUrl={supportUrl}
-        canClaimAll={Boolean(
-          missionData &&
-            [...missionData.limited, ...missionData.daily, ...missionData.weekly, ...missionData.monthly]
-              .some((mission) => mission.status === "achieved")
-        )}
+        canClaimAll={hasClaimableMission(missionData)}
         claimingAll={missionClaimAll}
         onClaimAll={claimAllMissionRewards}
         onClaimDetailRewards={claimMissionPanelRewards}
@@ -5109,11 +4907,7 @@
       onOpenExternalUrl={openExternalUrl}
       onClaimAll={claimAllMissionRewards}
       claimingAll={missionClaimAll}
-      canClaimAll={Boolean(
-        missionData &&
-          [...missionData.limited, ...missionData.daily, ...missionData.weekly, ...missionData.monthly]
-            .some((mission) => mission.status === "achieved")
-      )}
+      canClaimAll={hasClaimableMission(missionData)}
     />
   {/if}
 
@@ -5163,77 +4957,24 @@
   <!-- MODAL: 通知 (live /getLogNotification feed, opened by the bell and the news links) -->
   {#if showNotificationsModal}
     <NotificationModal
-      items={notificationItems}
-      loading={notificationLoading}
-      error={notificationError}
+      items={notifications.items}
+      loading={notifications.loading}
+      error={notifications.error}
       onClose={() => (showNotificationsModal = false)}
-      onReload={() => void loadNotifications()}
-      onRead={(id) => void markNotificationRead(id)}
-      onReadAll={markAllNotificationsRead}
+      onReload={() => void notifications.load()}
+      onRead={(id) => void notifications.markRead(id)}
+      onReadAll={(ids) => notifications.markAllRead(ids)}
       onOpenLink={(link, title, image) => openDmmLink(link, title, image)}
     />
   {/if}
 
   {#if purchaseModalContext}
-    <div
-      class="dmm-modal-backdrop"
-      use:modalLayer={"purchaseDisabled"}
-      style="z-index: {modalZ('purchaseDisabled')}"
-    >
-      <div
-        class="dmm-download-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="purchase-disabled-title"
-        style="width: min(460px, 92vw)"
-      >
-        <div class="dialog-header">
-          <span class="dialog-title" id="purchase-disabled-title">{t("purchase_disabled_title")}</span>
-          <Button variant="icon" onclick={() => (purchaseModalContext = null)}>
-            <Icon name="close" label={t("close")} />
-          </Button>
-        </div>
-        <div class="dialog-body">
-          {#if purchaseModalContext.title}
-            <p class="download-target-prompt">
-              <strong>{t("purchase_disabled_item", { title: purchaseModalContext.title })}</strong>
-            </p>
-          {/if}
-          <div class="notices-box">
-            <p>{t("purchase_disabled_body")}</p>
-          </div>
-          <Button
-            variant="primary"
-            fullWidth
-            onclick={() => {
-              const adult = !!purchaseModalContext?.isAdult;
-              purchaseModalContext = null;
-              void launchExternalUrl(`${storeHost(adult)}/`);
-            }}
-          >
-            {t("open_dmm_store_site")}
-          </Button>
-        </div>
-        <div class="dialog-footer">
-          <Button variant="secondary" onclick={() => (purchaseModalContext = null)}>
-            {t("close")}
-          </Button>
-          {#if purchaseModalContext.url || purchaseModalContext.urlPromise}
-            <Button
-              variant="secondary"
-              onclick={async () => {
-                const ctx = purchaseModalContext;
-                purchaseModalContext = null;
-                const target = ctx?.urlPromise ? await ctx.urlPromise : ctx?.url;
-                if (target) void launchExternalUrl(target);
-              }}
-            >
-              {t("open_product_page")}
-            </Button>
-          {/if}
-        </div>
-      </div>
-    </div>
+    <PurchaseDisabledModal
+      context={purchaseModalContext}
+      zIndex={modalZ("purchaseDisabled")}
+      onClose={() => (purchaseModalContext = null)}
+      onOpenExternal={(url) => void launchExternalUrl(url)}
+    />
   {/if}
 
   <!-- MODAL: Product detail -->
@@ -5281,18 +5022,22 @@
       {diagnostics}
       onLoadDiagnostics={() => void loadDiagnostics()}
       onClearShelfCache={() => void clearShelfCache()}
+      settingsBusy={settingsTransferBusy}
+      onExportSettings={() => void exportSettingsBundle()}
+      onImportSettings={() => void importSettingsBundle()}
       {userSession}
       {storeServicePreferenceSaving}
       {serviceRadioVersion}
       onUpdateStoreStartPreference={(adult) => void updateStoreStartPreference(adult)}
       onRequestAdultMode={(source) => requestAdultMode(source)}
       {startupPages}
-      {notificationConfig}
-      {notificationConfigLoading}
-      {notificationConfigError}
-      onLoadNotificationConfig={() => void loadNotificationConfig()}
-      onAllowAllNotifications={() => void allowAllNotificationGenres()}
-      onUpdateNotificationPreference={(item, value) => void updateNotificationPreference(item, value)}
+      notificationConfig={notifications.config}
+      notificationConfigLoading={notifications.configLoading}
+      notificationConfigError={notifications.configError}
+      onLoadNotificationConfig={() => void notifications.loadConfig()}
+      onAllowAllNotifications={() => void notifications.allowAllGenres()}
+      onUpdateNotificationPreference={(item, value) =>
+        void notifications.updatePreference(item, value)}
       {hardware}
       {refreshingDevices}
       {hardwareError}

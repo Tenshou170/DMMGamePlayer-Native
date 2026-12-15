@@ -13,7 +13,12 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const CATALOGS = { ja: "src/lib/locales/ja.ts", en: "src/lib/locales/en.ts" };
+const CATALOGS = {
+  ja: "src/lib/locales/ja.ts",
+  en: "src/lib/locales/en.ts",
+  zh: "src/lib/locales/zh.ts",
+};
+const REFERENCE_LOCALE = "ja";
 const UI_DIR = "src";
 const UI_SKIP = Object.values(CATALOGS);
 const BACKEND_DIR = "src-tauri/src";
@@ -61,7 +66,10 @@ const entriesOf = (file) =>
 
 /** The `{name}` placeholders a string interpolates, ignores and duplicated included. */
 const placeholders = (text) =>
-  [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(",");
+  [...text.matchAll(/\{(\w+)\}/g)]
+    .map((match) => match[1])
+    .sort()
+    .join(",");
 
 const placeholderNames = (text) =>
   [...new Set([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]))].sort();
@@ -169,15 +177,15 @@ function canStartString(source, index) {
 }
 
 const keys = Object.fromEntries(
-  Object.entries(CATALOGS).map(([locale, file]) => [locale, keysOf(file)]),
+  Object.entries(CATALOGS).map(([locale, file]) => [locale, keysOf(file)])
 );
-const jaKeys = new Set(keys.ja);
+const referenceKeys = new Set(keys[REFERENCE_LOCALE]);
 
 const problems = [];
-const japaneseCatalogKeys = keys.ja.filter((key) => CJK.test(key));
+const japaneseCatalogKeys = keys[REFERENCE_LOCALE].filter((key) => CJK.test(key));
 if (japaneseCatalogKeys.length > 0) {
   problems.push(
-    `catalog: ${japaneseCatalogKeys.length} Japanese lookup key(s); use symbolic keys:\n  ${japaneseCatalogKeys.join("\n  ")}`,
+    `catalog: ${japaneseCatalogKeys.length} Japanese lookup key(s); use symbolic keys:\n  ${japaneseCatalogKeys.join("\n  ")}`
   );
 }
 for (const [locale, list] of Object.entries(keys)) {
@@ -190,29 +198,39 @@ for (const [locale, list] of Object.entries(keys)) {
 const missingIn = (locale, reference) =>
   keys[reference].filter((key) => !keys[locale].includes(key));
 
-for (const [locale, reference] of [
-  ["en", "ja"],
-  ["ja", "en"],
-]) {
-  const missing = missingIn(locale, reference);
-  if (missing.length > 0) {
-    problems.push(`${locale}: missing ${missing.length} key(s) from ${reference}: ${missing.join(", ")}`);
+for (const locale of Object.keys(CATALOGS)) {
+  if (locale === REFERENCE_LOCALE) continue;
+  for (const [missingLocale, reference] of [
+    [locale, REFERENCE_LOCALE],
+    [REFERENCE_LOCALE, locale],
+  ]) {
+    const missing = missingIn(missingLocale, reference);
+    if (missing.length > 0) {
+      problems.push(
+        `${missingLocale}: missing ${missing.length} key(s) from ${reference}: ${missing.join(", ")}`
+      );
+    }
   }
 }
 
 // A translated string that drops or renames a placeholder renders "{path}" to the user, which the
 // type checker cannot see because the catalog is a plain string map.
-const jaMap = new Map(entriesOf(CATALOGS.ja).map(({ key, value }) => [key, value]));
-const enMap = new Map(entriesOf(CATALOGS.en).map(({ key, value }) => [key, value]));
-for (const [key, jaVal] of jaMap) {
-  const enVal = enMap.get(key);
-  if (enVal === undefined) continue;
-  const expected = placeholders(jaVal);
-  const actual = placeholders(enVal);
-  if (expected !== actual) {
-    problems.push(
-      `placeholder mismatch for ${JSON.stringify(key)} (ja: ${expected || "none"}, en: ${actual || "none"})`,
-    );
+const referenceMap = new Map(
+  entriesOf(CATALOGS[REFERENCE_LOCALE]).map(({ key, value }) => [key, value])
+);
+for (const locale of Object.keys(CATALOGS)) {
+  if (locale === REFERENCE_LOCALE) continue;
+  const catalogMap = new Map(entriesOf(CATALOGS[locale]).map(({ key, value }) => [key, value]));
+  for (const [key, referenceValue] of referenceMap) {
+    const translated = catalogMap.get(key);
+    if (translated === undefined) continue;
+    const expected = placeholders(referenceValue);
+    const actual = placeholders(translated);
+    if (expected !== actual) {
+      problems.push(
+        `placeholder mismatch for ${JSON.stringify(key)} (${REFERENCE_LOCALE}: ${expected || "none"}, ${locale}: ${actual || "none"})`
+      );
+    }
   }
 }
 
@@ -236,14 +254,16 @@ for (const file of walk(UI_DIR, [".svelte", ".ts"])) {
   }
 }
 
-const missingUiLookups = [...uiLookups].filter((key) => !jaKeys.has(key)).sort();
+const missingUiLookups = [...uiLookups].filter((key) => !referenceKeys.has(key)).sort();
 if (missingUiLookups.length > 0) {
-  problems.push(`ui: ${missingUiLookups.length} lookup key(s) missing from catalogs:\n  ${missingUiLookups.join("\n  ")}`);
+  problems.push(
+    `ui: ${missingUiLookups.length} lookup key(s) missing from catalogs:\n  ${missingUiLookups.join("\n  ")}`
+  );
 }
 
 if (japaneseUiLookups.length > 0) {
   problems.push(
-    `ui: ${japaneseUiLookups.length} Japanese t() lookup(s); use symbolic locale keys:\n  ${japaneseUiLookups.join("\n  ")}`,
+    `ui: ${japaneseUiLookups.length} Japanese t() lookup(s); use symbolic locale keys:\n  ${japaneseUiLookups.join("\n  ")}`
   );
 }
 
@@ -255,7 +275,7 @@ for (const file of walk(BACKEND_DIR, [".rs"])) {
   const literals = stringLiterals(source, { rust: true });
   for (const literal of literals) {
     if (CJK.test(literal) && !BACKEND_TEXT_ALLOWLIST.has(literal)) backendText.add(literal);
-    if (jaKeys.has(literal)) backendKeys.add(literal);
+    if (referenceKeys.has(literal)) backendKeys.add(literal);
   }
   for (const match of source.matchAll(/\blocal_error\(\s*"([^"]+)"/g)) {
     backendKeys.add(match[1]);
@@ -274,45 +294,49 @@ for (const file of walk(BACKEND_DIR, [".rs"])) {
     const keyMatch = args && /^\s*"((?:\\.|[^"\\])*)"\s*,/.exec(args);
     const line = source.slice(0, match.index).split("\n").length;
     if (!keyMatch) {
-      backendInterpolationProblems.push(`${file}:${line}: local_error must use a literal symbolic key`);
+      backendInterpolationProblems.push(
+        `${file}:${line}: local_error must use a literal symbolic key`
+      );
       continue;
     }
 
     const key = keyMatch[1];
     const varsSource = args.slice(keyMatch[0].length);
-    const provided = [...new Set([...varsSource.matchAll(/\(\s*"(\w+)"\s*,/g)].map((item) => item[1]))].sort();
-    const expected = placeholderNames(jaMap.get(key) ?? "");
+    const provided = [
+      ...new Set([...varsSource.matchAll(/\(\s*"(\w+)"\s*,/g)].map((item) => item[1])),
+    ].sort();
+    const expected = placeholderNames(referenceMap.get(key) ?? "");
     if (expected.join(",") !== provided.join(",")) {
       backendInterpolationProblems.push(
-        `${file}:${line}: local_error("${key}") placeholders [${expected.join(", ")}] do not match vars [${provided.join(", ")}]`,
+        `${file}:${line}: local_error("${key}") placeholders [${expected.join(", ")}] do not match vars [${provided.join(", ")}]`
       );
     }
   }
 }
 
-const missingBackend = [...backendKeys].filter((key) => !jaKeys.has(key)).sort();
+const missingBackend = [...backendKeys].filter((key) => !referenceKeys.has(key)).sort();
 if (missingBackend.length > 0) {
   problems.push(
-    `backend: ${missingBackend.length} error lookup key(s) missing from catalogs:\n  ${missingBackend.join("\n  ")}`,
+    `backend: ${missingBackend.length} error lookup key(s) missing from catalogs:\n  ${missingBackend.join("\n  ")}`
   );
 }
 if (backendText.size > 0) {
   problems.push(
-    `backend: ${backendText.size} unallowlisted Japanese literal(s); use symbolic error keys or document intentional protocol/diagnostic values:\n  ${[...backendText].sort().join("\n  ")}`,
+    `backend: ${backendText.size} unallowlisted Japanese literal(s); use symbolic error keys or document intentional protocol/diagnostic values:\n  ${[...backendText].sort().join("\n  ")}`
   );
 }
 if (backendInterpolationProblems.length > 0) {
   problems.push(
-    `backend: ${backendInterpolationProblems.length} local_error interpolation issue(s):\n  ${backendInterpolationProblems.join("\n  ")}`,
+    `backend: ${backendInterpolationProblems.length} local_error interpolation issue(s):\n  ${backendInterpolationProblems.join("\n  ")}`
   );
 }
 
-const unreferenced = keys.ja
-  .filter((key) => !uiLiterals.has(key) && !backendKeys.has(key))
-  .sort();
+const unreferenced = keys[REFERENCE_LOCALE].filter(
+  (key) => !uiLiterals.has(key) && !backendKeys.has(key)
+).sort();
 if (unreferenced.length > 0) {
   problems.push(
-    `catalog: ${unreferenced.length} key(s) not used by the UI or backend:\n  ${unreferenced.join("\n  ")}`,
+    `catalog: ${unreferenced.length} key(s) not used by the UI or backend:\n  ${unreferenced.join("\n  ")}`
   );
 }
 
@@ -322,5 +346,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `locale catalogs match (${keys.ja.length} keys each, ${backendKeys.size} backend keys covered)`,
+  `locale catalogs match (${keys[REFERENCE_LOCALE].length} keys each in ${Object.keys(CATALOGS).join(", ")}, ${backendKeys.size} backend keys covered)`
 );

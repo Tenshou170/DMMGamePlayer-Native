@@ -342,6 +342,41 @@ async fn select_install_directory(
     Ok(portal::pick_directory(&title, &accept, current_path.as_deref()).await)
 }
 
+/// Background DMM client compatibility version watcher.
+///
+/// Startup checks the published feed once; long-running sessions check again so a newly
+/// published official client version is adopted before the API starts answering 912.
+async fn launcher_version_watch(app: AppHandle) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(30 * 60)).await;
+        let state = app.state::<AppState>();
+        let candidate = {
+            let client = state.client.read().await;
+            client.check_latest_launcher_version().await
+        };
+        match candidate {
+            Ok(Some(version)) => {
+                let mut client = state.client.write().await;
+                if client.version != version {
+                    client.set_launcher_version(version.clone());
+                    logging::log_line(
+                        &state.paths,
+                        &format!("Adopted DMM client compatibility version {version}"),
+                    );
+                    let _ = app.emit("launcher-version-updated", &version);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                logging::log_line(
+                    &state.paths,
+                    &format!("Periodic DMM client version check failed: {error}"),
+                );
+            }
+        }
+    }
+}
+
 /// Background notification watcher.
 ///
 /// The official client receives notifications over a WebSocket service; the same
@@ -1218,6 +1253,8 @@ pub fn run() {
             // into a `notifications:new` event plus a desktop toast.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(notification_watch(handle));
+            let version_handle = app.handle().clone();
+            tauri::async_runtime::spawn(launcher_version_watch(version_handle));
             #[cfg(target_os = "linux")]
             cli::start_ipc_server(app.handle().clone());
             Ok(())
@@ -1294,6 +1331,7 @@ pub fn run() {
             api_commands::check_launcher_update,
             api_commands::apply_launcher_update,
             api_commands::get_launcher_version,
+            api_commands::sync_launcher_version,
             download_commands::check_game_installed,
             download_commands::check_games_installed,
             download_commands::get_default_install_path,
@@ -1381,6 +1419,11 @@ pub fn run() {
             config_commands::open_config_folder,
             config_commands::open_data_folder,
             config_commands::open_log_folder,
+            config_commands::read_log_tail,
+            config_commands::load_ui_state,
+            config_commands::save_ui_state,
+            config_commands::export_settings_bundle,
+            config_commands::import_settings_bundle,
             runner_commands::open_prefix_folder,
             runner_commands::get_default_game_prefix,
             runner_commands::backup_prefix_savedata,

@@ -758,6 +758,32 @@ pub(super) async fn get_launcher_version(state: State<'_, AppState>) -> Result<S
     Ok(client.version.clone())
 }
 
+/// Check the published DMM client version feed and adopt it when a newer one exists.
+/// Returns the adopted version, or `None` when the current version is already current.
+#[tauri::command]
+pub(super) async fn sync_launcher_version(
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let mut client = state.client.write().await;
+    match client.refresh_launcher_version().await {
+        Ok(Some(version)) => {
+            crate::logging::log_line(
+                &state.paths,
+                &format!("Adopted DMM client compatibility version {version}"),
+            );
+            Ok(Some(version))
+        }
+        Ok(None) => Ok(None),
+        Err(error) => {
+            crate::logging::log_line(
+                &state.paths,
+                &format!("DMM client version check failed: {error}"),
+            );
+            Err(error)
+        }
+    }
+}
+
 #[tauri::command]
 pub(super) async fn logout(
     app: tauri::AppHandle,

@@ -63,6 +63,13 @@ enum CliAction {
     HandleProtocol {
         uri: String,
     },
+    Logs {
+        lines: usize,
+    },
+    Notifications {
+        json: bool,
+        unread: bool,
+    },
     IpcControl {
         command: String,
         args: serde_json::Value,
@@ -186,6 +193,7 @@ async fn handle_ipc_request(app: &tauri::AppHandle, req: IpcRequest) -> IpcRespo
                 "user_id": client.session.user_id,
                 "selected_runner_path": settings.selected_runner_path,
                 "use_umu": settings.use_umu,
+                "dmm_client_version": client.version,
             });
             IpcResponse {
                 ok: true,
@@ -372,6 +380,8 @@ GAME & LIBRARY COMMANDS:
   uninstall <PRODUCT_ID> [--type <GCL|ACL>]
                                         Uninstall a game and remove its shortcut
   handle-protocol <dmmgameplayer://...> Handle a dmmgameplayer:// URI
+  logs [--lines N]                      Print recent launcher log lines (default 100)
+  notifications [--json] [--unread]     List account notifications
 
 IPC CONTROLLER COMMANDS (targets running GUI):
   show                                  Show/focus the running GUI window
@@ -457,6 +467,8 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
             }),
             _ => Err("Usage: dmmgp-native handle-protocol <dmmgameplayer://...>".to_string()),
         }),
+        "logs" => Some(parse_logs_args(rest)),
+        "notifications" => Some(parse_notifications_args(rest)),
         "show" | "hide" | "quit" => Some(Ok(CliAction::IpcControl {
             command: first.to_string(),
             args: serde_json::json!({}),
@@ -470,6 +482,39 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
         }),
         _ => None,
     }
+}
+
+fn parse_logs_args(args: &[String]) -> Result<CliAction, String> {
+    let mut lines = 100usize;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--lines" => {
+                i += 1;
+                let value = args.get(i).ok_or("Missing value for --lines".to_string())?;
+                let parsed = value
+                    .parse::<usize>()
+                    .map_err(|_| "Invalid value for --lines".to_string())?;
+                lines = parsed.clamp(1, 10_000);
+            }
+            other => return Err(format!("Unknown logs option: {other}")),
+        }
+        i += 1;
+    }
+    Ok(CliAction::Logs { lines })
+}
+
+fn parse_notifications_args(args: &[String]) -> Result<CliAction, String> {
+    let mut json = false;
+    let mut unread = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--unread" => unread = true,
+            other => return Err(format!("Unknown notifications option: {other}")),
+        }
+    }
+    Ok(CliAction::Notifications { json, unread })
 }
 
 fn parse_auth_args(args: &[String]) -> Result<CliAction, String> {
@@ -653,6 +698,8 @@ async fn execute_cli_action(action: CliAction) -> Result<(), String> {
             game_type,
         } => cli_uninstall(&product_id, game_type.as_deref()).await,
         CliAction::HandleProtocol { uri } => cli_handle_protocol(&uri).await,
+        CliAction::Logs { lines } => cli_logs(lines),
+        CliAction::Notifications { json, unread } => cli_notifications(json, unread).await,
     }
 }
 
@@ -687,6 +734,10 @@ async fn cli_status(json: bool) -> Result<(), String> {
                     runner
                 }
             );
+            println!(
+                "DMM client: {}",
+                data["dmm_client_version"].as_str().unwrap_or("unknown")
+            );
         }
         return Ok(());
     }
@@ -704,6 +755,7 @@ async fn cli_status(json: bool) -> Result<(), String> {
         let data = serde_json::json!({
             "running": false,
             "version": env!("CARGO_PKG_VERSION"),
+            "dmm_client_version": client.version,
             "logged_in": logged_in,
             "nickname": client.session.nickname,
             "user_id": client.session.user_id,
@@ -725,6 +777,51 @@ async fn cli_status(json: bool) -> Result<(), String> {
             }
         );
         println!("Proton:  {}", proton.as_deref().unwrap_or("not found"));
+        println!("DMM client: {}", client.version);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cli_logs(lines: usize) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    let text = logging::read_tail(&paths, lines)?;
+    if text.is_empty() {
+        println!("No log entries yet.");
+    } else {
+        println!("{text}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn cli_notifications(json: bool, unread: bool) -> Result<(), String> {
+    let paths = AppPaths::from_xdg();
+    let mut client = authenticated_client(&paths).await?;
+    let items = client.get_notifications().await?;
+    let items: Vec<crate::dmm_api::NotificationItem> = if unread {
+        items.into_iter().filter(|item| !item.is_read).collect()
+    } else {
+        items
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?
+        );
+    } else if items.is_empty() {
+        println!("No notifications.");
+    } else {
+        for item in &items {
+            let tag = if item.is_read { "read" } else { "unread" };
+            println!(
+                "[{}] {} - {} (id {})",
+                tag,
+                item.title,
+                item.created_at.as_deref().unwrap_or(""),
+                item.id
+            );
+        }
     }
     Ok(())
 }
@@ -1431,6 +1528,39 @@ mod tests {
             }
         );
         assert!(parse_cli_action(&["--hidden".into()]).is_none());
+    }
+
+    #[test]
+    fn cli_supports_logs_and_notifications_commands() {
+        assert_eq!(
+            parse_cli_action(&["logs".into(), "--lines".into(), "25".into()])
+                .unwrap()
+                .unwrap(),
+            CliAction::Logs { lines: 25 }
+        );
+        assert_eq!(
+            parse_cli_action(&["logs".into()]).unwrap().unwrap(),
+            CliAction::Logs { lines: 100 }
+        );
+        assert!(
+            parse_cli_action(&["logs".into(), "--lines".into()])
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(
+            parse_cli_action(&["notifications".into(), "--json".into(), "--unread".into()])
+                .unwrap()
+                .unwrap(),
+            CliAction::Notifications {
+                json: true,
+                unread: true,
+            }
+        );
+        assert!(
+            parse_cli_action(&["notifications".into(), "--bogus".into()])
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[test]

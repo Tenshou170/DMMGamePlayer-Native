@@ -17,6 +17,8 @@ pub enum ApiError {
     AuthExpired { endpoint: String },
     /// rc 800 — DMM's service gateway is under maintenance.
     Maintenance { endpoint: String },
+    /// rc 912 — the spoofed DMM client version is too old for this endpoint.
+    ClientVersionOutdated { endpoint: String },
     /// Any other non-100 `result_code` (910 body parse failure, 803 missing context, 999 bad enum…).
     ResultCode {
         endpoint: String,
@@ -37,6 +39,7 @@ impl ApiError {
             ApiError::NotLoggedIn => "session",
             ApiError::AuthExpired { endpoint }
             | ApiError::Maintenance { endpoint }
+            | ApiError::ClientVersionOutdated { endpoint }
             | ApiError::ResultCode { endpoint, .. }
             | ApiError::Http { endpoint, .. }
             | ApiError::Transport { endpoint, .. }
@@ -62,6 +65,9 @@ impl ApiError {
                 endpoint: endpoint.to_string(),
             },
             Some(800) => ApiError::Maintenance {
+                endpoint: endpoint.to_string(),
+            },
+            Some(912) => ApiError::ClientVersionOutdated {
                 endpoint: endpoint.to_string(),
             },
             Some(code) => ApiError::ResultCode {
@@ -100,6 +106,9 @@ impl fmt::Display for ApiError {
                 f,
                 "DMMサービスはメンテナンス中です。しばらくしてから再試行してください。"
             ),
+            ApiError::ClientVersionOutdated { .. } => {
+                write!(f, "The DMM client compatibility version is outdated")
+            }
             ApiError::ResultCode {
                 endpoint,
                 code,
@@ -144,6 +153,9 @@ impl From<ApiError> for String {
             ApiError::NotLoggedIn => local_error("not_logged_in", &[]),
             ApiError::AuthExpired { .. } => local_error("your_session_expired_please_sign", &[]),
             ApiError::Maintenance { .. } => local_error("dmm_service_is_under_maintenance", &[]),
+            ApiError::ClientVersionOutdated { .. } => {
+                local_error("dmm_client_version_is_outdated", &[])
+            }
             ApiError::ResultCode {
                 endpoint,
                 code,
@@ -219,6 +231,18 @@ mod tests {
         let error =
             ApiError::classify("/v5/mygames", 500, &serde_json::json!({"result_code": 800}));
         assert!(matches!(error, ApiError::Maintenance { .. }));
+    }
+
+    #[test]
+    fn outdated_client_version_is_classified_separately() {
+        let error =
+            ApiError::classify("/v5/mygames", 200, &serde_json::json!({"result_code": 912}));
+        assert!(matches!(error, ApiError::ClientVersionOutdated { .. }));
+        let text: String = error.into();
+        assert_eq!(
+            envelope(&text)["localError"]["key"],
+            "dmm_client_version_is_outdated"
+        );
     }
 
     #[test]
