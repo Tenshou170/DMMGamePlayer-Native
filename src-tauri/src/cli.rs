@@ -1029,6 +1029,7 @@ async fn cli_install(
             wine_prefix: None,
             custom_wrapper: None,
             extra_env: HashMap::new(),
+            performance_options: None,
             discrete_gpu: false,
             installed_version: None,
             playtime_seconds: 0,
@@ -1139,6 +1140,9 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         .filter(|wrapper| !wrapper.trim().is_empty())
         .unwrap_or(settings.custom_wrapper);
     let mut extra_env = settings.extra_env;
+    let performance_options = config
+        .and_then(|game| game.performance_options.clone())
+        .unwrap_or_else(|| settings.performance_options.clone());
     if let Some(config) = config {
         extra_env.extend(config.extra_env.clone());
     }
@@ -1197,6 +1201,7 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         settings.use_umu,
         concurrent_prefix_launch,
         config.is_some_and(|game| game.discrete_gpu),
+        &performance_options,
     )?;
     let pid = child.id();
 
@@ -1208,9 +1213,12 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         });
     }
 
-    let game_title = launch.title.as_deref().unwrap_or(&request.product_id);
+    let game_title = launch
+        .title
+        .clone()
+        .unwrap_or_else(|| request.product_id.clone());
     if notify_on_success {
-        notify_launch_success(&paths, &request.product_id, game_title, pid).await;
+        notify_launch_success(&paths, &request.product_id, &game_title).await;
     } else {
         println!("Launched {game_title} (PID: {pid})");
     }
@@ -1234,10 +1242,17 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         drop(lock);
     }
 
-    let status = tokio::task::spawn_blocking(move || child.wait())
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| format!("Could not wait for game process: {error}"))?;
+    let presence_enabled = settings.discord_rich_presence_enabled;
+    let presence_product_id = request.product_id.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        let _presence = presence_enabled.then(|| {
+            crate::discord_presence::PresenceGuard::start(&presence_product_id, &game_title)
+        });
+        child.wait()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("Could not wait for game process: {error}"))?;
 
     if status.success() {
         Ok(())
@@ -1352,13 +1367,21 @@ fn notify_user(title: &str, message: &str) {
 }
 
 #[cfg(target_os = "linux")]
-async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &str, pid: u32) {
+async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &str) {
     let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
-    let notification_title = "Game launched";
-    let notification_body = format!("{game_title} (PID: {pid})");
+    let notification_title = game_title;
+    let notification_body = "Game launched";
+    let icon_path = crate::desktop_entry::game_icon_path(product_id);
+    let icon = icon_path
+        .is_file()
+        .then(|| icon_path.to_string_lossy().to_string());
     let title = notification_title.to_string();
-    let body = notification_body.clone();
-    match tokio::task::spawn_blocking(move || send_notification(&title, &body)).await {
+    let body = notification_body.to_string();
+    match tokio::task::spawn_blocking(move || {
+        send_notification_with_icon(&title, &body, icon.as_deref())
+    })
+    .await
+    {
         Ok(Ok(())) => return,
         Ok(Err(error)) => logging::log_line(
             paths,
@@ -1372,7 +1395,7 @@ async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &
 
     match tokio::time::timeout(
         Duration::from_secs(2),
-        crate::portal::notify(&notification_id, notification_title, &notification_body),
+        crate::portal::notify(&notification_id, notification_title, notification_body),
     )
     .await
     {
@@ -1391,16 +1414,38 @@ fn send_notification(title: &str, message: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
+fn send_notification_with_icon(
+    title: &str,
+    message: &str,
+    icon: Option<&str>,
+) -> Result<(), String> {
+    send_notification_with_program_and_icon("notify-send", title, message, icon)
+}
+
+#[cfg(target_os = "linux")]
 fn send_notification_with_program(
     program: impl AsRef<std::ffi::OsStr>,
     title: &str,
     message: &str,
 ) -> Result<(), String> {
+    send_notification_with_program_and_icon(program, title, message, None)
+}
+
+#[cfg(target_os = "linux")]
+fn send_notification_with_program_and_icon(
+    program: impl AsRef<std::ffi::OsStr>,
+    title: &str,
+    message: &str,
+    icon: Option<&str>,
+) -> Result<(), String> {
+    let icon = icon.unwrap_or("dmmgp-native");
+    let icon_arg = format!("--icon={icon}");
     let status = Command::new(program)
         .args([
             "--app-name=DMM Game Player",
-            "--icon=dmmgp-native",
+            &icon_arg,
             "--hint=string:desktop-entry:dmmgp-native",
+            "--urgency=low",
             title,
             message,
         ])
@@ -1488,7 +1533,7 @@ mod tests {
         let mock_notify_send = directory.join("notify-send");
         fs::write(
             &mock_notify_send,
-            "#!/bin/sh\n[ \"$#\" -eq 5 ] && [ \"$1\" = \"--app-name=DMM Game Player\" ] && [ \"$2\" = \"--icon=dmmgp-native\" ] && [ \"$3\" = \"--hint=string:desktop-entry:dmmgp-native\" ] && [ \"$4\" = \"Test title\" ] && [ \"$5\" = \"Message with spaces\" ]\n",
+            "#!/bin/sh\n[ \"$#\" -eq 6 ] && [ \"$1\" = \"--app-name=DMM Game Player\" ] && [ \"$2\" = \"--icon=dmmgp-native\" ] && [ \"$3\" = \"--hint=string:desktop-entry:dmmgp-native\" ] && [ \"$4\" = \"--urgency=low\" ] && [ \"$5\" = \"Test title\" ] && [ \"$6\" = \"Message with spaces\" ]\n",
         )
         .unwrap();
         fs::set_permissions(&mock_notify_send, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1502,6 +1547,41 @@ mod tests {
         assert!(
             result.is_ok(),
             "mock notify-send rejected the arguments: {result:?}"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_notification_uses_the_game_icon_when_available() {
+        use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+
+        let directory = std::env::temp_dir().join(format!(
+            "dmmgp-notify-icon-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let mock_notify_send = directory.join("notify-send");
+        fs::write(
+            &mock_notify_send,
+            "#!/bin/sh\n[ \"$2\" = \"--icon=/tmp/Game Icon.png\" ] && [ \"$4\" = \"--urgency=low\" ]\n",
+        )
+        .unwrap();
+        fs::set_permissions(&mock_notify_send, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let result = send_notification_with_program_and_icon(
+            PathBuf::from(&mock_notify_send),
+            "Game title",
+            "Game launched",
+            Some("/tmp/Game Icon.png"),
+        );
+        fs::remove_dir_all(directory).unwrap();
+        assert!(
+            result.is_ok(),
+            "mock notify-send rejected the game icon: {result:?}"
         );
     }
 

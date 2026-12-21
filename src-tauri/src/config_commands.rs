@@ -232,6 +232,7 @@ async fn apply_settings_bundle(state: &AppState, bundle: SettingsBundle) -> Resu
     } = bundle;
     let import_error =
         |detail: String| local_error("could_not_import_settings", &[("detail", detail)]);
+    new_settings.validate().map_err(import_error)?;
 
     let mut settings = state.settings.lock().await;
     let old_autostart_enabled = settings.autostart_enabled;
@@ -299,6 +300,7 @@ pub(super) async fn save_settings(
     new_settings: RunnerSettings,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    new_settings.validate()?;
     let mut settings = state.settings.lock().await;
     let old_autostart_enabled = settings.autostart_enabled;
     // The autostart entry is the OS-visible half of the setting; apply it first so a failure
@@ -353,6 +355,9 @@ pub(super) async fn save_game_config(
     mut config: GameCustomConfig,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    if let Some(options) = &config.performance_options {
+        options.validate()?;
+    }
     let mut configs = state.game_configs.lock().await;
     // Preserve install bookkeeping when only runner or environment settings change.
     if let Some(existing) = configs.get(&config.product_id) {

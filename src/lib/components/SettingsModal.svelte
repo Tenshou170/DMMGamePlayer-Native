@@ -18,6 +18,7 @@
   import Button from "./Button.svelte";
   import EnvPresets from "./EnvPresets.svelte";
   import Icon from "./Icon.svelte";
+  import LaunchPerformanceOptions from "./LaunchPerformanceOptions.svelte";
   import PrefixTools from "./PrefixTools.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
@@ -860,6 +861,32 @@
             japaneseLocaleLabel={t("japanese_locale")}
             hidrawLabel={t("hidraw_controller")}
           />
+          <div class="settings-form-row settings-form-section">
+            <span class="form-lbl">{t("performance_options")}</span>
+            <LaunchPerformanceOptions
+              options={settings.performance_options}
+              onChange={(options) => (settings.performance_options = options)}
+              labels={{
+                gamemode: t("use_gamemode"),
+                mangohud: t("use_mangohud"),
+                gamescope: t("use_gamescope"),
+                gamescopeWidth: t("gamescope_width"),
+                gamescopeHeight: t("gamescope_height"),
+                gamescopeFps: t("gamescope_fps_limit"),
+                gamescopeFullscreen: t("gamescope_fullscreen"),
+              }}
+            />
+          </div>
+          <div class="settings-form-row settings-form-section">
+            <label class="settings-check">
+              <input
+                type="checkbox"
+                bind:checked={settings.discord_rich_presence_enabled}
+              />
+              <span>{t("discord_rich_presence")}</span>
+            </label>
+            <p class="form-hint">{t("discord_rich_presence_hint")}</p>
+          </div>
           <div class="settings-form-row settings-form-section">
             <span class="form-lbl">{t("environment_variables")}</span>
             <div class="env-table">

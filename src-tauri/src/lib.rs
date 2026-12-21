@@ -5,6 +5,8 @@ mod cli;
 mod config_commands;
 mod d3d;
 mod desktop_entry;
+#[cfg(target_os = "linux")]
+mod discord_presence;
 mod dmm_api;
 mod download_commands;
 mod downloader;
@@ -47,6 +49,8 @@ pub struct GameCustomConfig {
     pub custom_wrapper: Option<String>,
     #[serde(default)]
     pub extra_env: HashMap<String, String>,
+    #[serde(default)]
+    pub performance_options: Option<runner::PerformanceOptions>,
     /// Run this game on the discrete GPU on hybrid systems (`__NV_PRIME_RENDER_OFFLOAD`, `DRI_PRIME`).
     #[serde(default)]
     pub discrete_gpu: bool,
@@ -1039,6 +1043,7 @@ pub fn run() {
         &app_paths,
         &format!("startup version {}", env!("CARGO_PKG_VERSION")),
     );
+    let initial_client = DmmClient::new();
 
     let settings_file = app_paths.config_file("settings.json");
     let mut initial_settings = RunnerSettings::default();
@@ -1191,7 +1196,7 @@ pub fn run() {
             }
         }))
         .manage(AppState {
-            client: RwLock::new(DmmClient::new()),
+            client: RwLock::new(initial_client),
             settings: Mutex::new(initial_settings),
             settings_file,
             game_configs: Mutex::new(initial_game_configs),

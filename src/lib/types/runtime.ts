@@ -85,11 +85,23 @@ export interface TrayMenuLabels {
   quit: string;
 }
 
+export interface PerformanceOptions {
+  gamemode: boolean;
+  mangohud: boolean;
+  gamescope: boolean;
+  gamescope_width: number;
+  gamescope_height: number;
+  gamescope_fps: number;
+  gamescope_fullscreen: boolean;
+}
+
 export interface RunnerSettings {
   selected_runner_path: string;
   default_wine_prefix: string;
   custom_wrapper: string;
   extra_env: Record<string, string>;
+  performance_options: PerformanceOptions;
+  discord_rich_presence_enabled: boolean;
   /** Launch Proton through `umu-run` when it is installed (recommended). */
   use_umu: boolean;
   /** Remembered folder for new installs; empty means the default games directory. */
@@ -192,6 +204,8 @@ export interface GameCustomConfig {
   wine_prefix: string | null;
   custom_wrapper: string | null;
   extra_env: Record<string, string>;
+  /** Per-game runtime performance settings; null inherits the global settings. */
+  performance_options?: PerformanceOptions | null;
   /** Run on the discrete GPU on hybrid systems. */
   discrete_gpu: boolean;
   /** Version recorded when the last download/update finished. */

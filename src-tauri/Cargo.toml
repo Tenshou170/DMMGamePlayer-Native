@@ -45,6 +45,7 @@ libc = "0.2"
 x11rb = { version = "0.13", default-features = false }
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 pelite = "0.10"
+discord-rich-presence = "1.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -126,6 +126,8 @@ pub(super) async fn perform_launch(
         use_umu,
         prefer_discrete_gpu,
         hide_after_launch,
+        performance_options,
+        discord_rich_presence_enabled,
     ) = {
         let settings = state.settings.lock().await;
         let configs = state.game_configs.lock().await;
@@ -160,6 +162,9 @@ pub(super) async fn perform_launch(
                 merged_env.insert(k.clone(), v.clone());
             }
         }
+        let performance_options = cfg
+            .and_then(|c| c.performance_options.clone())
+            .unwrap_or_else(|| settings.performance_options.clone());
 
         let dir = cfg
             .and_then(|c| c.install_path.clone())
@@ -182,6 +187,8 @@ pub(super) async fn perform_launch(
             settings.use_umu,
             cfg.is_some_and(|c| c.discrete_gpu),
             settings.hide_window_after_launch,
+            performance_options,
+            settings.discord_rich_presence_enabled,
         )
     };
 
@@ -251,6 +258,7 @@ pub(super) async fn perform_launch(
         use_umu,
         concurrent_prefix_launch,
         prefer_discrete_gpu,
+        &performance_options,
     )?;
     let pid = child.id();
     #[cfg(target_os = "linux")]
@@ -303,9 +311,16 @@ pub(super) async fn perform_launch(
     let game_inhibitor = portal::inhibit_while(&format!("Playing {product_id}"));
     let app_handle = app.clone();
     let tracked_id = product_id.clone();
+    let game_title = launch_res
+        .title
+        .clone()
+        .unwrap_or_else(|| product_id.clone());
     tokio::task::spawn_blocking(move || {
         let _active_prefix_guard = active_prefix_guard;
         let _game_inhibitor = game_inhibitor;
+        #[cfg(target_os = "linux")]
+        let _presence = discord_rich_presence_enabled
+            .then(|| crate::discord_presence::PresenceGuard::start(&product_id, &game_title));
         let _ = child.wait();
         let elapsed = started_at.elapsed().as_secs();
         record_game_session(&app_handle, &tracked_id, elapsed, false);

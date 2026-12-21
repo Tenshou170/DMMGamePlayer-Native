@@ -166,7 +166,7 @@
    * DMM's protocol version (`version.json`, the `Client-version` header) — not this app's own
    * version. The API answers 912 when it lags, so it follows the published feed automatically.
    */
-  let dmmClientVersion = $state<string>("5.5.29");
+  let dmmClientVersion = $state<string>("5.5.30");
   let versionSuccessMsg = $state<string>("");
 
   // Caches for instant switching between DMM and FANZA
@@ -667,6 +667,16 @@
     default_wine_prefix: "",
     custom_wrapper: "",
     extra_env: {},
+    performance_options: {
+      gamemode: false,
+      mangohud: false,
+      gamescope: false,
+      gamescope_width: 0,
+      gamescope_height: 0,
+      gamescope_fps: 0,
+      gamescope_fullscreen: false,
+    },
+    discord_rich_presence_enabled: false,
     use_umu: true,
     default_install_root: "",
     hide_window_after_launch: false,

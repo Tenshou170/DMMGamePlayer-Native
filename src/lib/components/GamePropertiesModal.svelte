@@ -14,6 +14,7 @@
   import Button from "./Button.svelte";
   import EnvPresets from "./EnvPresets.svelte";
   import Icon from "./Icon.svelte";
+  import LaunchPerformanceOptions from "./LaunchPerformanceOptions.svelte";
   import PrefixTools from "./PrefixTools.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
@@ -83,6 +84,7 @@
       config.runner_path?.trim() ||
       config.wine_prefix?.trim() ||
       config.discrete_gpu ||
+      config.performance_options !== null && config.performance_options !== undefined ||
       config.custom_wrapper?.trim() ||
       Object.keys(config.extra_env).length > 0
     )
@@ -285,6 +287,7 @@
                   config.runner_path = null;
                   config.wine_prefix = null;
                   config.discrete_gpu = false;
+                  config.performance_options = null;
                   config.custom_wrapper = "";
                   config.extra_env = {};
                 }}
@@ -344,6 +347,34 @@
           <p class="form-hint">
             {t("on_nvidia_optimus_or_amd")}
           </p>
+
+          <label class="settings-check">
+            <input
+              type="checkbox"
+              checked={config.performance_options !== null && config.performance_options !== undefined}
+              onchange={(event) => {
+                config.performance_options = event.currentTarget.checked
+                  ? { ...settings.performance_options }
+                  : null;
+              }}
+            />
+            <span>{t("override_performance_options")}</span>
+          </label>
+          <p class="form-hint">{t("performance_options_override_hint")}</p>
+          <LaunchPerformanceOptions
+            options={config.performance_options ?? settings.performance_options}
+            disabled={config.performance_options == null}
+            onChange={(options) => (config.performance_options = options)}
+            labels={{
+              gamemode: t("use_gamemode"),
+              mangohud: t("use_mangohud"),
+              gamescope: t("use_gamescope"),
+              gamescopeWidth: t("gamescope_width"),
+              gamescopeHeight: t("gamescope_height"),
+              gamescopeFps: t("gamescope_fps_limit"),
+              gamescopeFullscreen: t("gamescope_fullscreen"),
+            }}
+          />
 
           <!-- Launch Wrapper (%command%) & Env Presets -->
           <EnvPresets

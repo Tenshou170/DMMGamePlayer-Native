@@ -25,12 +25,50 @@ pub struct RunnerInfo {
     pub is_proton: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PerformanceOptions {
+    pub gamemode: bool,
+    pub mangohud: bool,
+    pub gamescope: bool,
+    pub gamescope_width: u32,
+    pub gamescope_height: u32,
+    pub gamescope_fps: u32,
+    pub gamescope_fullscreen: bool,
+}
+
+impl PerformanceOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        if [self.gamescope_width, self.gamescope_height]
+            .into_iter()
+            .any(|value| value != 0 && !(320..=16_384).contains(&value))
+        {
+            return Err("Gamescope dimensions must be 0 or between 320 and 16384".into());
+        }
+        if self.gamescope_fps != 0 && !(15..=1000).contains(&self.gamescope_fps) {
+            return Err("Gamescope FPS must be 0 or between 15 and 1000".into());
+        }
+        Ok(())
+    }
+}
+
+impl RunnerSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        self.performance_options.validate()?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunnerSettings {
     pub selected_runner_path: String,
     pub default_wine_prefix: String,
     pub custom_wrapper: String, // e.g. "gamemoderun %command%" or "mangohud %command%"
     pub extra_env: HashMap<String, String>,
+    #[serde(default)]
+    pub performance_options: PerformanceOptions,
+    #[serde(default)]
+    pub discord_rich_presence_enabled: bool,
     /// Hand Proton launches to `umu-run` when it is installed. UMU owns the runtime and the Steam
     /// compatibility environment, which is far more robust than assembling `STEAM_COMPAT_*` by
     /// hand. Falls back to direct Proton when missing.
@@ -102,6 +140,8 @@ impl Default for RunnerSettings {
             default_wine_prefix: prefix.to_string_lossy().to_string(),
             custom_wrapper: "".to_string(),
             extra_env: HashMap::new(),
+            performance_options: PerformanceOptions::default(),
+            discord_rich_presence_enabled: false,
             use_umu: true,
             default_install_root: String::new(),
             hide_window_after_launch: false,
@@ -566,6 +606,71 @@ fn split_args(input: &str) -> Vec<String> {
         args.push(current);
     }
     args
+}
+
+fn find_system_executable(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&path) {
+        let candidate = directory.join(name);
+        if !candidate.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        if fs::metadata(&candidate)
+            .ok()
+            .is_none_or(|metadata| metadata.permissions().mode() & 0o111 == 0)
+        {
+            continue;
+        }
+        return Some(candidate);
+    }
+    None
+}
+
+fn performance_wrapper(
+    options: &PerformanceOptions,
+    mut find_executable: impl FnMut(&str) -> Option<PathBuf>,
+) -> Result<Vec<String>, String> {
+    options.validate()?;
+    let mut wrapper = Vec::new();
+    for (enabled, name, display_name) in [
+        (options.gamemode, "gamemoderun", "GameMode"),
+        (options.mangohud, "mangohud", "MangoHud"),
+        (options.gamescope, "gamescope", "Gamescope"),
+    ] {
+        if enabled {
+            let path = find_executable(name).ok_or_else(|| {
+                format!("{display_name} is enabled, but `{name}` was not found on PATH")
+            })?;
+            wrapper.push(path.to_string_lossy().to_string());
+            if name == "gamescope" {
+                if options.gamescope_width > 0 {
+                    wrapper.extend(["-W".to_string(), options.gamescope_width.to_string()]);
+                }
+                if options.gamescope_height > 0 {
+                    wrapper.extend(["-H".to_string(), options.gamescope_height.to_string()]);
+                }
+                if options.gamescope_fps > 0 {
+                    wrapper.extend(["-r".to_string(), options.gamescope_fps.to_string()]);
+                }
+                if options.gamescope_fullscreen {
+                    wrapper.push("-f".to_string());
+                }
+                wrapper.push("--".to_string());
+            }
+        }
+    }
+    Ok(wrapper)
+}
+
+fn wrap_performance_options(
+    command: Vec<String>,
+    options: &PerformanceOptions,
+    find_executable: impl FnMut(&str) -> Option<PathBuf>,
+) -> Result<Vec<String>, String> {
+    let mut wrapper = performance_wrapper(options, find_executable)?;
+    wrapper.extend(command);
+    Ok(wrapper)
 }
 
 /// A wrapper a Wine runtime has to start itself (a Windows executable) versus a native tool that
@@ -1207,6 +1312,7 @@ impl RunnerManager {
         use_umu: bool,
         concurrent_prefix_launch: bool,
         prefer_discrete_gpu: bool,
+        performance_options: &PerformanceOptions,
     ) -> Result<(std::process::Child, PathBuf), String> {
         let umu = if is_proton && use_umu {
             Self::find_umu_run()
@@ -1260,7 +1366,11 @@ impl RunnerManager {
         let mut game_cmd = vec![game_exe.to_string_lossy().to_string()];
         game_cmd.extend(split_args(execute_args));
 
-        let final_cmd = compose_command(&runner_cmd, &game_cmd, custom_wrapper);
+        let final_cmd = wrap_performance_options(
+            compose_command(&runner_cmd, &game_cmd, custom_wrapper),
+            performance_options,
+            find_system_executable,
+        )?;
         if final_cmd.is_empty() {
             return Err("the_command_is_empty".to_string());
         }
@@ -1825,6 +1935,74 @@ mod execution_tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|part| part.to_string()).collect()
+    }
+
+    #[test]
+    fn structured_performance_options_wrap_the_runner_in_order() {
+        let options = PerformanceOptions {
+            gamemode: true,
+            mangohud: true,
+            gamescope: true,
+            gamescope_width: 1920,
+            gamescope_height: 1080,
+            gamescope_fps: 60,
+            gamescope_fullscreen: true,
+        };
+        let command = wrap_performance_options(
+            argv(&["/usr/bin/umu-run", "/games/game.exe"]),
+            &options,
+            |name| Some(PathBuf::from(format!("/usr/bin/{name}"))),
+        )
+        .unwrap();
+        assert_eq!(
+            command,
+            argv(&[
+                "/usr/bin/gamemoderun",
+                "/usr/bin/mangohud",
+                "/usr/bin/gamescope",
+                "-W",
+                "1920",
+                "-H",
+                "1080",
+                "-r",
+                "60",
+                "-f",
+                "--",
+                "/usr/bin/umu-run",
+                "/games/game.exe",
+            ])
+        );
+    }
+
+    #[test]
+    fn discord_rich_presence_is_opt_in() {
+        let settings = RunnerSettings::default();
+        assert!(settings.validate().is_ok());
+        let mut settings = settings;
+        settings.discord_rich_presence_enabled = true;
+        assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn enabled_performance_tool_must_be_installed() {
+        let options = PerformanceOptions {
+            mangohud: true,
+            ..PerformanceOptions::default()
+        };
+        assert_eq!(
+            wrap_performance_options(argv(&["/usr/bin/proton", "run"]), &options, |_| None)
+                .unwrap_err(),
+            "MangoHud is enabled, but `mangohud` was not found on PATH"
+        );
+    }
+
+    #[test]
+    fn invalid_gamescope_values_are_rejected() {
+        let options = PerformanceOptions {
+            gamescope_fps: 1,
+            ..PerformanceOptions::default()
+        };
+        assert!(options.validate().is_err());
     }
 
     #[test]
