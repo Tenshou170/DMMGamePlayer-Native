@@ -1,6 +1,6 @@
 [package]
 name = "dmmgp-native"
-version = "0.3.0"
+version = "0.4.0"
 description = "Independent Linux-native reimplementation of DMM Game Player"
 authors = ["Tenshou170"]
 repository = "https://github.com/Tenshou170/DMMGamePlayer-Native"
