@@ -27,7 +27,7 @@
 - **ネイティブ Linux デスクトップシェル**: Tauri + WebKitGTK による軽量なクライアント。システムトレイ、`dmmgameplayer://` プロトコルハンドラ、ゲームごとのデスクトップショートカット作成に対応。
 - **統合ライブラリ＆ストア**: カタログ閲覧、インストール済みゲームの管理、タイトル起動を単一のインターフェースで実行。
 - **内蔵ダウンロード＆インストールパイプライン**: レジューム対応ダウンロード、チェックサム検証、アーカイブ展開、インストールキュー管理を搭載。
-- **Proton 中心の Windows 互換実行**: Steam Proton、GE-Proton、`umu-run` を通じて Windows ゲームを起動。分離されたプレフィックス、カスタム環境変数、プレフィックス管理ツール（`winecfg`、`winetricks`、`regedit`、`taskmgr`、エクスプローラー、コマンドプロンプト）をサポート。
+- **Proton 中心の Windows 互換実行**: Steam Proton、GE-Proton、`umu-run` を通じて Windows ゲームを起動。共有またはゲーム別のプレフィックス、カスタム環境変数、プレフィックス管理ツール（`winecfg`、`winetricks`、`regedit`、`taskmgr`、エクスプローラー、コマンドプロンプト）をサポート。
 - **ブラウザベース認証とセッション永続化**: 内蔵 WebView によるログインフローとセッション状態の保持。
 - **内蔵 CLI＆IPC コントローラ**: ターミナルから起動中のアプリ操作やゲーム起動が可能（`status`、`auth`、`list-games`、`list-browser-games`、`install`、`launch <PRODUCT_ID>`、`uninstall`、`handle-protocol`、`logs`、`notifications`、`show`、`hide`、`navigate`、`quit`）。
 
@@ -57,7 +57,7 @@
 
 ### ビルド済みパッケージのダウンロード
 
-ビルド済みパッケージ（`.deb`、`.rpm`、`.tar.gz` アーカイブ）は [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) ページから入手できます。
+ビルド済みの x86_64 Linux パッケージ（`.deb`、`.rpm`、`.tar.gz` アーカイブ）は [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) ページから入手できます。ARM64 はサポートしていません。
 
 ディストリビューションごとの実行時依存関係やインストール手順については [ディストリビューション＆パッケージングガイド](DISTROS.ja.md) を参照してください。
 
@@ -67,14 +67,17 @@
 
 - **Rust** `1.85+`（edition `2024`）
 - **Node.js** `24+` および `npm`
-- **Tauri Linux システム依存パッケージ**: WebKitGTK 4.1、GTK 3、`libsoup3`、`libappindicator3`（または Ayatana AppIndicator）、`librsvg`、`openssl`、`pkg-config`、標準 C ビルドツール（各ディストリのパッケージ一覧は [ディストリビューション＆パッケージングガイド](DISTROS.ja.md) を参照してください）。
+- **アーキテクチャ**: x86_64 Linux のみ。ARM64 はサポートしていません。
+- **Tauri Linux システム依存パッケージ**: WebKitGTK 4.1、GTK 3、`libsoup3`、`librsvg`、`openssl`、`pkg-config`、標準 C ビルドツール（各ディストリのパッケージ一覧は [ディストリビューション＆パッケージングガイド](DISTROS.ja.md) を参照してください）。AppIndicator は任意で、対応デスクトップ環境でトレイアイコンを使う場合のみ必要です。
 
 ```bash
 git clone https://github.com/Tenshou170/DMMGamePlayer-Native.git
 cd DMMGamePlayer-Native
-npm install
-npm run tauri build
+npm ci
+npm run tauri build -- --no-bundle
 ```
+
+このコマンドはディストリビューション用パッケージを作成せず、アプリケーションをビルドします。`.deb`、`.rpm`、Arch パッケージ、またはインストール可能な tarball を作成する場合は、[ディストリビューション＆パッケージングガイド](DISTROS.ja.md)を参照してください。
 
 ホットリロード付きローカル開発の起動:
 
@@ -84,11 +87,11 @@ npm run tauri dev
 
 ## Nix / NixOS
 
-リポジトリには再現可能なビルドとすぐに使える開発シェルを提供する `flake.nix` が含まれています。
+リポジトリには再現可能なパッケージビルド用の `flake.nix` と、開発依存関係を提供する別の `shell.nix` が含まれています。
 
 ### バイナリキャッシュ（Cachix）
 
-Tauri や Rust 依存関係のソースビルドを避けるため、ビルド済み Nix ストアパスを Cachix で配信しています:
+公開 Cachix キャッシュを設定しています。一致するストアパスがアップロード済みの場合、Tauri や Rust 依存関係をソースからビルドせずに利用できます。キャッシュの内容は手動実行するキャッシュワークフローに依存します。一致するパスがない場合はソースからビルドします。
 
 - **Substituter:** `https://dmmgp-native.cachix.org`
 - **公開鍵:** `dmmgp-native.cachix.org-1:MdoXkHNB4+iY5ANs0tfvDZMsnnLyK/D3Y9dRF+PzH6M=`

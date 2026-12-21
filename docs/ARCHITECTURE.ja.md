@@ -6,7 +6,8 @@ DMM Game Player (Native) は SvelteKit、Rust、Tauri で構成される Linux �
 
 ```text
 SvelteKit UI
-    ├── routes/+page.svelte: アプリ状態とナビゲーション
+    ├── routes/+page.svelte: アプリシェルをマウント
+    ├── routes/AppShell.svelte: アプリ状態とナビゲーション
     ├── components/: 機能別ビューとダイアログ
     ├── lib/api.ts: 型付き Tauri コマンド境界
     └── lib/types / locales
@@ -22,7 +23,7 @@ Rust + Tauri
 
 ## フロントエンド
 
-- `src/routes/+page.svelte`（AppShell）がナビゲーション、起動処理、画面横断状態、データ読み込みを統括します。
+- `src/routes/+page.svelte` は `src/routes/AppShell.svelte` をマウントし、AppShell がナビゲーション、起動処理、画面横断状態、データ読み込みを統括します。
 - `src/lib/app-shell/` にシェルから分離した純粋ヘルパー（UI 状態の移行、カタログフィルター、ダウンロード表示、ミッション、リンク、コンテキストメニュー）があります。
 - `src/lib/components/` にストア、カタログ、ライブラリ、ブラウザゲーム、ミッション、通知、ダウンロード、アカウント、設定の UI があります。
 - `src/lib/api.ts` は唯一の Tauri `invoke` 境界です。コンポーネントから直接 `invoke` を呼び出さず、型付きラッパーを利用します。

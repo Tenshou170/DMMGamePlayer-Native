@@ -6,7 +6,8 @@ DMM Game Player (Native) is a Linux desktop application built with SvelteKit, Ru
 
 ```text
 SvelteKit UI
-    ├── routes/+page.svelte: app state and navigation
+    ├── routes/+page.svelte: mounts the application shell
+    ├── routes/AppShell.svelte: app state and navigation
     ├── components/: feature views and dialogs
     ├── lib/api.ts: typed Tauri command boundary
     └── lib/types and locales
@@ -22,7 +23,7 @@ Rust + Tauri
 
 ## Frontend
 
-- `src/routes/+page.svelte` (AppShell) coordinates navigation, startup, cross-view state, and data loading.
+- `src/routes/+page.svelte` mounts `src/routes/AppShell.svelte`, which coordinates navigation, startup, cross-view state, and data loading.
 - `src/lib/app-shell/` holds pure helpers split out of the shell: UI-state migration, catalog filters, download labels, mission helpers, links, and context-menu builders.
 - `src/lib/components/` contains the store, catalog, library, browser game, mission, notification, download, account, and settings interfaces.
 - `src/lib/api.ts` is the only frontend Tauri `invoke` boundary. Components should call typed wrappers from this module rather than importing `invoke`.

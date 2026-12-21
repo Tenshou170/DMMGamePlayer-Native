@@ -4,6 +4,8 @@ English | [日本語](DISTROS.ja.md)
 
 DMM Game Player (Native) is a Linux desktop application built with Tauri, GTK 3, WebKitGTK 4.1, libsoup 3, OpenSSL, Rust, and SvelteKit.
 
+All supported Linux builds and packages target x86_64 only. ARM64/aarch64 is not supported.
+
 > [!IMPORTANT]
 > Proton is not bundled. Install Steam Proton, GE-Proton, or `umu-run` separately to play Windows games.
 
@@ -12,9 +14,9 @@ DMM Game Player (Native) is a Linux desktop application built with Tauri, GTK 3,
 | Format | Build command | Notes |
 |---|---|---|
 | Arch package | `./packaging/build-packages.sh arch` | Builds from the working tree; targets x86_64. |
-| Debian package | `./packaging/build-packages.sh deb` | Build on Ubuntu 22.04; targets Ubuntu 22.04+ and Debian 12+ with compatible runtime libraries. |
-| RPM package | `./packaging/build-packages.sh rpm` | CI baseline is CentOS Stream 10 with EPEL 10. |
-| Unix tarball | `./packaging/build-packages.sh tar` | Compressed installable `usr/` tree; extract into `/` on a compatible system. |
+| Debian package | `./packaging/build-packages.sh deb` | x86_64 only. Build on Ubuntu 22.04; targets Ubuntu 22.04+ and Debian 12+ with compatible runtime libraries. |
+| RPM package | `./packaging/build-packages.sh rpm` | x86_64 only. CI baseline is CentOS Stream 10 with EPEL 10. |
+| Unix tarball | `./packaging/build-packages.sh tar` | x86_64 installable `usr/` tree; extract into `/` on a compatible system. |
 | Traditional Nix | `nix-build default.nix` | Source build using the caller's `<nixpkgs>`; x86_64-linux only. |
 | Nix flake | `nix build .#dmmgp-native` | Source build for x86_64-linux only; ARM64 is not supported. |
 

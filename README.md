@@ -27,7 +27,7 @@ A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**
 - **Native Linux Desktop Shell**: Lightweight Tauri + WebKitGTK wrapper with system tray integration, `dmmgameplayer://` protocol handling, and per-game desktop shortcuts.
 - **Unified Library & Store**: Browse the catalog, manage installed games, and launch titles from a single interface.
 - **Built-in Download & Install Pipeline**: Resumable downloads, checksum verification, archive extraction, and install-queue management.
-- **Proton-First Windows Compatibility**: Launches Windows titles via Proton (Steam Proton, GE-Proton, or `umu-run`) with isolated prefixes, custom environment variables, and prefix utility tools (`winecfg`, `winetricks`, `regedit`, `taskmgr`, Explorer, command prompt).
+- **Proton-First Windows Compatibility**: Launches Windows titles via Proton (Steam Proton, GE-Proton, or `umu-run`) with shared or per-game prefixes, custom environment variables, and prefix utility tools (`winecfg`, `winetricks`, `regedit`, `taskmgr`, Explorer, command prompt).
 - **Browser-Based Authentication & Session Persistence**: Embedded WebView sign-in flow with persisted session state.
 - **Built-in CLI & IPC Controller**: Control the running app or launch games from the terminal (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch <PRODUCT_ID>`, `uninstall`, `handle-protocol`, `logs`, `notifications`, `show`, `hide`, `navigate`, `quit`).
 
@@ -57,7 +57,7 @@ A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**
 
 ### Download Prebuilt Packages
 
-Prebuilt packages (`.deb`, `.rpm`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page.
+Prebuilt x86_64 Linux packages (`.deb`, `.rpm`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page. ARM64 is not supported.
 
 See [Distro & Packaging Guide](docs/DISTROS.md) for distribution-specific runtime dependencies and installation notes.
 
@@ -67,14 +67,17 @@ See [Distro & Packaging Guide](docs/DISTROS.md) for distribution-specific runtim
 
 - **Rust** `1.85+` (edition `2024`)
 - **Node.js** `24+` and `npm`
-- **Tauri Linux system dependencies**: WebKitGTK 4.1, GTK 3, `libsoup3`, `libappindicator3` (or Ayatana AppIndicator), `librsvg`, `openssl`, `pkg-config`, and standard C build tools (see [Distro & Packaging Guide](docs/DISTROS.md) for distro package lists).
+- **Architecture**: x86_64 Linux only; ARM64 is not supported.
+- **Tauri Linux system dependencies**: WebKitGTK 4.1, GTK 3, `libsoup3`, `librsvg`, `openssl`, `pkg-config`, and standard C build tools (see [Distro & Packaging Guide](docs/DISTROS.md) for distro package lists). AppIndicator is optional and only needed for tray-icon support on desktops that use it.
 
 ```bash
 git clone https://github.com/Tenshou170/DMMGamePlayer-Native.git
 cd DMMGamePlayer-Native
-npm install
-npm run tauri build
+npm ci
+npm run tauri build -- --no-bundle
 ```
+
+This builds the application without creating distribution packages. To build a `.deb`, `.rpm`, Arch package, or installable tarball, follow the [Distro & Packaging Guide](docs/DISTROS.md).
 
 For local development with hot-reload:
 
@@ -84,11 +87,11 @@ npm run tauri dev
 
 ## Nix / NixOS
 
-The repository ships a `flake.nix` providing reproducible builds and a ready-to-use development shell.
+The repository ships a `flake.nix` for reproducible package builds and a separate `shell.nix` for development dependencies.
 
 ### Binary Cache (Cachix)
 
-Prebuilt Nix store paths are cached on Cachix to avoid compiling Tauri and Rust dependencies from scratch:
+A public Cachix cache is configured. When matching store paths have been uploaded, Nix can use them instead of compiling Tauri and Rust dependencies; cache coverage depends on the manually triggered cache workflow. If no matching path is available, Nix builds from source.
 
 - **Substituter:** `https://dmmgp-native.cachix.org`
 - **Public Key:** `dmmgp-native.cachix.org-1:MdoXkHNB4+iY5ANs0tfvDZMsnnLyK/D3Y9dRF+PzH6M=`

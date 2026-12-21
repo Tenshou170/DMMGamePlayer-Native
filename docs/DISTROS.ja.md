@@ -4,6 +4,8 @@
 
 DMM Game Player (Native) は Tauri、GTK 3、WebKitGTK 4.1、libsoup 3、OpenSSL、Rust、SvelteKit で構築された Linux デスクトップアプリケーションです。
 
+サポート対象の Linux ビルドおよびパッケージはすべて x86_64 のみです。ARM64 / aarch64 はサポートしていません。
+
 > [!IMPORTANT]
 > Proton は同梱されません。Windows ゲームを起動するには、Steam Proton、GE-Proton、または `umu-run` を別途インストールしてください。
 
@@ -12,9 +14,9 @@ DMM Game Player (Native) は Tauri、GTK 3、WebKitGTK 4.1、libsoup 3、OpenSSL
 | 形式 | ビルドコマンド | 備考 |
 |---|---|---|
 | Arch パッケージ | `./packaging/build-packages.sh arch` | 作業ツリーからビルド。x86_64 向け。 |
-| Debian パッケージ | `./packaging/build-packages.sh deb` | Ubuntu 22.04 でビルド。互換ライブラリを備えた Ubuntu 22.04+ / Debian 12+ 向け。 |
-| RPM パッケージ | `./packaging/build-packages.sh rpm` | CI ベースラインは CentOS Stream 10 + EPEL 10。 |
-| Unix tarball | `./packaging/build-packages.sh tar` | インストール可能な `usr/` ツリーを圧縮。互換システムの `/` に展開。 |
+| Debian パッケージ | `./packaging/build-packages.sh deb` | x86_64 のみ。Ubuntu 22.04 でビルド。互換ライブラリを備えた Ubuntu 22.04+ / Debian 12+ 向け。 |
+| RPM パッケージ | `./packaging/build-packages.sh rpm` | x86_64 のみ。CI ベースラインは CentOS Stream 10 + EPEL 10。 |
+| Unix tarball | `./packaging/build-packages.sh tar` | x86_64 向けのインストール可能な `usr/` ツリーを圧縮。互換システムの `/` に展開。 |
 | 従来型 Nix | `nix-build default.nix` | 呼び出し側の `<nixpkgs>` を使ったソースビルド。x86_64-linux のみ。 |
 | Nix flake | `nix build .#dmmgp-native` | x86_64-linux のみ。ARM64 は未サポート。 |
 
