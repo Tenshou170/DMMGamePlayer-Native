@@ -26,6 +26,12 @@ if [ ${#targets[@]} -eq 0 ]; then
   targets=(arch nix-flake)
 fi
 
+host_arch=$(uname -m)
+if [[ "$host_arch" != "x86_64" ]]; then
+  echo "unsupported build host architecture: $host_arch (only x86_64 is supported)" >&2
+  exit 2
+fi
+
 missing=()
 need() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -244,7 +250,6 @@ if [ "$tar_target" = true ]; then
   version=$(node -p 'require("./package.json").version')
   case "$(uname -m)" in
     x86_64) package_arch=x86_64 ;;
-    aarch64) package_arch=aarch64 ;;
     *)
       echo "unsupported tarball architecture: $(uname -m)" >&2
       exit 2

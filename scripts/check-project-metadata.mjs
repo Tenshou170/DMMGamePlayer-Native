@@ -14,6 +14,8 @@ const nixPackage = read("packaging/nix/package.nix");
 const nixFlake = read("flake.nix");
 const nixShell = read("shell.nix");
 const archPackage = read("packaging/arch/PKGBUILD");
+const packageBuildScript = read("packaging/build-packages.sh");
+const rustBuildScript = read("src-tauri/build.rs");
 const sourceTarball = read("packaging/make-source-tarball.sh");
 
 function cargoSection(header) {
@@ -66,6 +68,22 @@ const checks = [
     true,
   ],
   ["Nix package platform metadata", nixPackage.includes('platforms = [ "x86_64-linux" ];'), true],
+  [
+    "Package build host architecture guard",
+    packageBuildScript.includes('if [[ "$host_arch" != "x86_64" ]]'),
+    true,
+  ],
+  [
+    "Rust Linux target architecture guard",
+    rustBuildScript.includes('target_os == "linux" && target_arch != "x86_64"'),
+    true,
+  ],
+  [
+    "Installable tarball architecture",
+    packageBuildScript.includes("x86_64) package_arch=x86_64 ;;") &&
+      !packageBuildScript.includes("aarch64) package_arch="),
+    true,
+  ],
   [
     "Nix flake x86_64 support",
     nixFlake.includes('"x86_64-linux"') && !nixFlake.includes('"aarch64-linux"'),
