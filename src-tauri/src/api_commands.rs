@@ -777,18 +777,12 @@ pub(super) async fn sync_launcher_version(
     let mut client = state.client.write().await;
     match client.refresh_launcher_version().await {
         Ok(Some(version)) => {
-            crate::logging::log_line(
-                &state.paths,
-                &format!("Adopted DMM client compatibility version {version}"),
-            );
+            log::info!("Adopted DMM client compatibility version {version}");
             Ok(Some(version))
         }
         Ok(None) => Ok(None),
         Err(error) => {
-            crate::logging::log_line(
-                &state.paths,
-                &format!("DMM client version check failed: {error}"),
-            );
+            log::warn!("DMM client version check failed: {error}");
             Err(error)
         }
     }

@@ -181,6 +181,7 @@ export const zh: Record<string, string> = {
   "could_not_read_the_diagnostics": "无法读取诊断信息",
   "open_log_folder": "打开日志文件夹",
   "log_viewer": "日志查看器",
+  "log_retention_hint": "此处仅显示当前应用会话。上一会话会归档到日志文件夹；超过 14 天的日志将自动清理。",
   "no_log_entries": "暂无日志。",
   "could_not_read_the_log": "无法读取日志：{detail}",
   "config_folder": "配置文件夹：{path}",

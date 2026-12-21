@@ -181,6 +181,7 @@ export const ja: Record<string, string> = {
   "could_not_read_the_diagnostics": "診断情報を取得できませんでした",
   "open_log_folder": "ログフォルダを開く",
   "log_viewer": "ログビューア",
+  "log_retention_hint": "この画面には現在のアプリセッションのみ表示されます。前回のセッションはログフォルダに保存され、14日を過ぎたログは自動的に削除されます。",
   "no_log_entries": "ログはまだありません。",
   "could_not_read_the_log": "ログを読み込めませんでした: {detail}",
   "config_folder": "設定フォルダ: {path}",

@@ -85,9 +85,7 @@ pub(super) async fn get_diagnostics(
         vkd3d: layers.vkd3d,
         umu_version,
         linux,
-        log_file: paths
-            .logs_dir()
-            .join("dmmgp-native.log")
+        log_file: crate::logging::log_file(paths)
             .to_string_lossy()
             .to_string(),
         config_dir: paths.config.to_string_lossy().to_string(),

@@ -181,6 +181,7 @@ export const en: Record<string, string> = {
   "could_not_read_the_diagnostics": "Could not read the diagnostics",
   "open_log_folder": "Open log folder",
   "log_viewer": "Log viewer",
+  "log_retention_hint": "Only this app session is shown here. The last session is archived in the log folder; logs older than 14 days are removed automatically.",
   "no_log_entries": "No log entries yet.",
   "could_not_read_the_log": "Couldn't read the log: {detail}",
   "config_folder": "Config folder: {path}",

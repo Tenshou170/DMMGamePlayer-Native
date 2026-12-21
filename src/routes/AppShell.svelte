@@ -662,6 +662,7 @@
   let gamePrefixBusy = $state(false);
   let gamePrefixStatus = $state("");
   let diagnostics = $state<DiagnosticsReport | null>(null);
+  let diagnosticsError = $state<string | null>(null);
   let settings = $state<RunnerSettings>({
     selected_runner_path: "",
     default_wine_prefix: "",
@@ -3113,7 +3114,13 @@
 
   /** Runner, prefix and paths for the 診断 section; no session data is included. */
   async function loadDiagnostics() {
-    diagnostics = await api.getDiagnostics().catch(() => null);
+    try {
+      diagnostics = await api.getDiagnostics();
+      diagnosticsError = null;
+    } catch (error) {
+      diagnostics = null;
+      diagnosticsError = formatApiError(error);
+    }
   }
 
   /** The layers depend on the saved runner and prefix, so re-read them from the backend. */
@@ -5030,6 +5037,7 @@
       {d3dStatus}
       {winetricksStatus}
       {diagnostics}
+      {diagnosticsError}
       onLoadDiagnostics={() => void loadDiagnostics()}
       onClearShelfCache={() => void clearShelfCache()}
       settingsBusy={settingsTransferBusy}

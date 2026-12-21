@@ -38,6 +38,7 @@
     d3dStatus,
     winetricksStatus,
     diagnostics,
+    diagnosticsError,
     onLoadDiagnostics,
     onClearShelfCache,
     settingsBusy,
@@ -88,6 +89,7 @@
     d3dStatus: D3dStatus | null;
     winetricksStatus: string;
     diagnostics: DiagnosticsReport | null;
+    diagnosticsError: string | null;
     onLoadDiagnostics: () => void;
     onClearShelfCache: () => void;
     settingsBusy: boolean;
@@ -160,6 +162,7 @@
   let logLoading = $state(false);
   let logError = $state<string | null>(null);
   let logLoaded = $state(false);
+  let logFolderError = $state<string | null>(null);
 
   async function loadLog() {
     logLoading = true;
@@ -171,6 +174,15 @@
       logError = formatApiError(error);
     } finally {
       logLoading = false;
+    }
+  }
+
+  async function openLogFolder() {
+    logFolderError = null;
+    try {
+      await api.openLogFolder();
+    } catch (error) {
+      logFolderError = formatApiError(error);
     }
   }
 
@@ -580,17 +592,22 @@
               <p class="form-hint" role="note">{t("vulkan_probe_failed_advice")}</p>
             {/if}
           {:else}
-            <p class="form-hint">{t("could_not_read_the_diagnostics")}</p>
+            {#if diagnosticsError}
+              <p class="settings-error" role="alert">
+                {t("could_not_read_the_diagnostics")}: {diagnosticsError}
+              </p>
+            {:else}
+              <p class="form-hint">{t("could_not_read_the_diagnostics")}</p>
+            {/if}
           {/if}
           <div class="winetricks-buttons-row">
             <Button variant="flat" onclick={onLoadDiagnostics}>
               {t("reload")}
             </Button>
-            <Button variant="flat" onclick={() => void api.openLogFolder().catch(() => {})}>
-              <Icon name="folder" size={14} /> {t("open_log_folder")}
-            </Button>
           </div>
-          <p class="form-hint">{t("config_folder", { path: diagnostics?.config_dir ?? "" })}</p>
+          {#if diagnostics?.config_dir}
+            <p class="form-hint">{t("config_folder", { path: diagnostics.config_dir })}</p>
+          {/if}
         </section>
 
         <section class="settings-section">
@@ -599,10 +616,14 @@
             <Button variant="flat" onclick={() => void loadLog()} disabled={logLoading}>
               {t("refresh")}
             </Button>
-            <Button variant="flat" onclick={() => void api.openLogFolder().catch(() => {})}>
+            <Button variant="flat" onclick={() => void openLogFolder()}>
               <Icon name="folder" size={14} /> {t("open_log_folder")}
             </Button>
           </div>
+          <p class="form-hint">{t("log_retention_hint")}</p>
+          {#if logFolderError}
+            <p class="settings-error" role="alert">{logFolderError}</p>
+          {/if}
           {#if logError}
             <p class="settings-error" role="alert">
               {t("could_not_read_the_log", { detail: logError })}

@@ -1218,7 +1218,7 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         .clone()
         .unwrap_or_else(|| request.product_id.clone());
     if notify_on_success {
-        notify_launch_success(&paths, &request.product_id, &game_title).await;
+        notify_launch_success(&request.product_id, &game_title).await;
     } else {
         println!("Launched {game_title} (PID: {pid})");
     }
@@ -1300,10 +1300,7 @@ async fn authenticated_client(paths: &AppPaths) -> Result<DmmClient, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("Could not open the sign-in page: {error}"))?;
-    logging::log_line(
-        paths,
-        "bootstrap sign-in required; opened the browser and waiting for the app callback",
-    );
+    log::info!("Bootstrap sign-in required; opened the browser and waiting for the app callback");
     notify_user(
         "Sign-in required",
         "Complete DMM sign-in in your browser to continue launching the game.",
@@ -1352,8 +1349,7 @@ fn read_game_configs(paths: &AppPaths) -> Result<HashMap<String, GameCustomConfi
 }
 
 fn report_error(error: &str) {
-    let paths = AppPaths::from_xdg();
-    logging::log_line(&paths, &format!("bootstrap CLI failed: {error}"));
+    log::error!("Bootstrap CLI failed: {error}");
     eprintln!("{error}");
 }
 
@@ -1367,7 +1363,7 @@ fn notify_user(title: &str, message: &str) {
 }
 
 #[cfg(target_os = "linux")]
-async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &str) {
+async fn notify_launch_success(product_id: &str, game_title: &str) {
     let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
     let notification_title = game_title;
     let notification_body = "Game launched";
@@ -1383,14 +1379,8 @@ async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &
     .await
     {
         Ok(Ok(())) => return,
-        Ok(Err(error)) => logging::log_line(
-            paths,
-            &format!("notify-send launch notification failed: {error}"),
-        ),
-        Err(error) => logging::log_line(
-            paths,
-            &format!("notify-send launch notification task failed: {error}"),
-        ),
+        Ok(Err(error)) => log::warn!("notify-send launch notification failed: {error}"),
+        Err(error) => log::warn!("notify-send launch notification task failed: {error}"),
     }
 
     match tokio::time::timeout(
@@ -1400,11 +1390,8 @@ async fn notify_launch_success(paths: &AppPaths, product_id: &str, game_title: &
     .await
     {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => logging::log_line(
-            paths,
-            &format!("Portal launch notification fallback failed: {error}"),
-        ),
-        Err(_) => logging::log_line(paths, "Portal launch notification fallback timed out"),
+        Ok(Err(error)) => log::warn!("Portal launch notification fallback failed: {error}"),
+        Err(_) => log::warn!("Portal launch notification fallback timed out"),
     }
 }
 

@@ -121,17 +121,11 @@ fn load_session(paths: &crate::paths::AppPaths) -> UserSession {
                 Ok(()) => {
                     session = profile_session;
                     if let Err(error) = std::fs::remove_file(&active_file) {
-                        crate::logging::log_line(
-                            paths,
-                            &format!("Failed to clear migrated account selection: {error}"),
-                        );
+                        log::warn!("Failed to clear migrated account selection: {error}");
                     }
                 }
                 Err(error) => {
-                    crate::logging::log_line(
-                        paths,
-                        &format!("Failed to migrate the selected account session: {error}"),
-                    );
+                    log::warn!("Failed to migrate the selected account session: {error}");
                 }
             }
         }
@@ -243,10 +237,7 @@ impl DmmClient {
         // Always Windows-shaped, and stable across runs.
         device = device.sanitized();
         if let Err(error) = crate::storage::write_json(&device_file, &device, false) {
-            crate::logging::log_line(
-                &paths,
-                &format!("Failed to persist device identity: {error}"),
-            );
+            log::warn!("Failed to persist device identity: {error}");
         }
 
         Self {

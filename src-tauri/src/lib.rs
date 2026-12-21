@@ -242,10 +242,7 @@ fn save_window_geometry(window: &tauri::Window) {
         }
     };
     if let Err(error) = storage::write_json(&path, &state, false) {
-        logging::log_line(
-            &paths::AppPaths::from_xdg(),
-            &format!("Failed to persist window geometry: {error}"),
-        );
+        log::warn!("Failed to persist window geometry: {error}");
     }
 }
 
@@ -311,10 +308,7 @@ fn persist_game_configs(
 
 fn persist_settings_best_effort(state: &AppState, settings: &RunnerSettings, context: &str) {
     if let Err(error) = persist_settings(state, settings) {
-        logging::log_line(
-            &state.paths,
-            &format!("Failed to persist {context}: {error}"),
-        );
+        log::warn!("Failed to persist {context}: {error}");
     }
 }
 
@@ -324,10 +318,7 @@ fn persist_game_configs_best_effort(
     context: &str,
 ) {
     if let Err(error) = persist_game_configs(state, configs) {
-        logging::log_line(
-            &state.paths,
-            &format!("Failed to persist {context}: {error}"),
-        );
+        log::warn!("Failed to persist {context}: {error}");
     }
 }
 
@@ -363,19 +354,13 @@ async fn launcher_version_watch(app: AppHandle) {
                 let mut client = state.client.write().await;
                 if client.version != version {
                     client.set_launcher_version(version.clone());
-                    logging::log_line(
-                        &state.paths,
-                        &format!("Adopted DMM client compatibility version {version}"),
-                    );
+                    log::info!("Adopted DMM client compatibility version {version}");
                     let _ = app.emit("launcher-version-updated", &version);
                 }
             }
             Ok(None) => {}
             Err(error) => {
-                logging::log_line(
-                    &state.paths,
-                    &format!("Periodic DMM client version check failed: {error}"),
-                );
+                log::warn!("Periodic DMM client version check failed: {error}");
             }
         }
     }
@@ -1025,6 +1010,13 @@ async fn verify_game_files(
 }
 
 pub fn run_cli(args: &[String]) -> Option<i32> {
+    let app_paths = paths::AppPaths::from_xdg();
+    if let Err(error) = logging::initialize(app_paths.clone()) {
+        logging::log_line(
+            &app_paths,
+            &format!("Failed to initialize file logging: {error}"),
+        );
+    }
     cli::run_if_requested(args)
 }
 
@@ -1032,16 +1024,22 @@ pub fn run_cli(args: &[String]) -> Option<i32> {
 pub fn run() {
     let app_paths = paths::AppPaths::from_xdg();
     let directory_error = app_paths.ensure_dirs().err();
-    logging::install_panic_hook(app_paths.clone());
-    if let Some(error) = directory_error {
+    if let Err(error) = logging::initialize(app_paths.clone()) {
         logging::log_line(
             &app_paths,
-            &format!("Failed to create application data directories: {error}"),
+            &format!("Failed to initialize file logging: {error}"),
         );
     }
-    logging::log_line(
-        &app_paths,
-        &format!("startup version {}", env!("CARGO_PKG_VERSION")),
+    logging::install_panic_hook(app_paths.clone());
+    if let Some(error) = directory_error {
+        log::error!("Failed to create application data directories: {error}");
+    }
+    if let Err(error) = logging::start_session(&app_paths) {
+        log::warn!("Could not rotate logs for the new session: {error}");
+    }
+    log::info!(
+        "Application session started (version {})",
+        env!("CARGO_PKG_VERSION")
     );
     let initial_client = DmmClient::new();
 
@@ -1056,10 +1054,7 @@ pub fn run() {
     if game_configs_file.exists()
         && let Err(error) = storage::restrict_permissions(&game_configs_file)
     {
-        logging::log_line(
-            &app_paths,
-            &format!("Failed to restrict game config permissions: {error}"),
-        );
+        log::warn!("Failed to restrict game config permissions: {error}");
     }
     let mut initial_game_configs: HashMap<String, GameCustomConfig> = HashMap::new();
     if let storage::Loaded::Present(parsed) =
@@ -1077,10 +1072,7 @@ pub fn run() {
         if path.exists()
             && let Err(error) = storage::restrict_permissions(path)
         {
-            logging::log_line(
-                &app_paths,
-                &format!("Failed to restrict download queue permissions: {error}"),
-            );
+            log::warn!("Failed to restrict download queue permissions: {error}");
         }
     }
     if legacy_queue.exists() {
@@ -1092,23 +1084,16 @@ pub fn run() {
         match state_status {
             storage::Loaded::Present(_) => {
                 if let Err(error) = fs::remove_file(&legacy_queue) {
-                    logging::log_line(
-                        &app_paths,
-                        &format!("Failed to remove migrated download queue: {error}"),
-                    );
+                    log::warn!("Failed to remove migrated download queue: {error}");
                 }
             }
             storage::Loaded::Newer => {
-                logging::log_line(
-                    &app_paths,
-                    "Kept legacy download queue because the state queue uses a newer format",
+                log::warn!(
+                    "Kept legacy download queue because the state queue uses a newer format"
                 );
             }
             storage::Loaded::Corrupt if download_queue_file.exists() => {
-                logging::log_line(
-                    &app_paths,
-                    "Kept legacy download queue because the state queue could not be read",
-                );
+                log::warn!("Kept legacy download queue because the state queue could not be read");
             }
             storage::Loaded::Missing | storage::Loaded::Corrupt => {
                 match storage::read_json::<Vec<download_commands::SavedDownload>>(&legacy_queue) {
@@ -1116,29 +1101,19 @@ pub fn run() {
                         match storage::write_json_raw(&download_queue_file, &tasks, true) {
                             Ok(()) => {
                                 if let Err(error) = fs::remove_file(&legacy_queue) {
-                                    logging::log_line(
-                                        &app_paths,
-                                        &format!(
-                                            "Failed to remove migrated download queue: {error}"
-                                        ),
-                                    );
+                                    log::warn!("Failed to remove migrated download queue: {error}");
                                 }
                             }
-                            Err(error) => logging::log_line(
-                                &app_paths,
-                                &format!("Failed to migrate download queue: {error}"),
-                            ),
+                            Err(error) => log::warn!("Failed to migrate download queue: {error}"),
                         }
                     }
                     storage::Loaded::Missing => {}
-                    storage::Loaded::Corrupt => logging::log_line(
-                        &app_paths,
-                        "Could not migrate the unreadable legacy download queue",
-                    ),
-                    storage::Loaded::Newer => logging::log_line(
-                        &app_paths,
-                        "Kept legacy download queue because it uses a newer format",
-                    ),
+                    storage::Loaded::Corrupt => {
+                        log::warn!("Could not migrate the unreadable legacy download queue");
+                    }
+                    storage::Loaded::Newer => {
+                        log::warn!("Kept legacy download queue because it uses a newer format");
+                    }
                 }
             }
         }
@@ -1153,7 +1128,6 @@ pub fn run() {
             sweep_roots.push(PathBuf::from(path));
         }
     }
-    let sweep_paths = app_paths.clone();
     if let Err(error) = std::thread::Builder::new()
         .name("stale-download-sweep".into())
         .spawn(move || {
@@ -1163,17 +1137,11 @@ pub fn run() {
                 .map(|root| storage::sweep_stale_parts(root, max_age))
                 .sum();
             if removed > 0 {
-                logging::log_line(
-                    &sweep_paths,
-                    &format!("removed {removed} stale download staging files"),
-                );
+                log::info!("Removed {removed} stale download staging files");
             }
         })
     {
-        logging::log_line(
-            &app_paths,
-            &format!("Could not start stale download cleanup: {error}"),
-        );
+        log::warn!("Could not start stale download cleanup: {error}");
     }
 
     // Kept aside for setup: the settings themselves move into `AppState` below.
