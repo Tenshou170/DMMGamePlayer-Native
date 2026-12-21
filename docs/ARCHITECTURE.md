@@ -68,7 +68,7 @@ Browser games are listed and launched through DMM service endpoints. The backend
 > [!NOTE]
 > A browser-game window is a separate native window, not a separately authenticated browser profile. Do not use the shared WebKit store for unrelated websites.
 
-The login window intercepts `dmmgameplayer://` callbacks. Browser-game windows record local playtime when closed and notify the frontend to refresh library cards. New windows on DMM domains remain in-app; other HTTP(S) pop-ups are opened externally.
+The login window intercepts `dmmgameplayer://` callbacks. Browser-game windows record local playtime when closed and notify the frontend to refresh library cards. On Linux, the app reloads a webview after a WebKit content-process crash or memory-limit termination, with backoff and a cooldown for repeated failures. New windows on DMM domains remain in-app; other HTTP(S) pop-ups are opened externally.
 
 ## State and files
 

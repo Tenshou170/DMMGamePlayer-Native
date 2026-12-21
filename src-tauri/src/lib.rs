@@ -584,6 +584,125 @@ fn shared_webview_data_dir() -> std::path::PathBuf {
     dir
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct WebkitRecoveryState {
+    recent_crashes: std::collections::VecDeque<std::time::Instant>,
+    recovery_pending: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn next_webkit_recovery_delay(
+    state: &mut WebkitRecoveryState,
+    now: std::time::Instant,
+) -> Option<(std::time::Duration, bool)> {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+    const MAX_RECENT_CRASHES: usize = 3;
+
+    if state.recovery_pending {
+        return None;
+    }
+
+    while state
+        .recent_crashes
+        .front()
+        .is_some_and(|crashed_at| now.saturating_duration_since(*crashed_at) >= WINDOW)
+    {
+        state.recent_crashes.pop_front();
+    }
+
+    let (delay, cooling_down) = if state.recent_crashes.len() >= MAX_RECENT_CRASHES {
+        let age = now.saturating_duration_since(*state.recent_crashes.front()?);
+        (
+            WINDOW.saturating_sub(age) + std::time::Duration::from_secs(1),
+            true,
+        )
+    } else {
+        let delay = std::time::Duration::from_secs(1 << state.recent_crashes.len());
+        state.recent_crashes.push_back(now);
+        (delay, false)
+    };
+
+    state.recovery_pending = true;
+    Some((delay, cooling_down))
+}
+
+#[cfg(target_os = "linux")]
+fn install_webkit_crash_recovery(window: &tauri::WebviewWindow, app: tauri::AppHandle) {
+    use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
+
+    let label = window.label().to_string();
+    let recovery_state = Arc::new(std::sync::Mutex::new(WebkitRecoveryState::default()));
+    let state_for_callback = recovery_state.clone();
+    let app_for_callback = app.clone();
+    let label_for_callback = label.clone();
+
+    if let Err(error) = window.with_webview(move |platform_webview| {
+        platform_webview
+            .inner()
+            .connect_web_process_terminated(move |_, reason| {
+                if !matches!(
+                    reason,
+                    WebProcessTerminationReason::Crashed
+                        | WebProcessTerminationReason::ExceededMemoryLimit
+                ) {
+                    return;
+                }
+
+                let schedule = match state_for_callback.lock() {
+                    Ok(mut state) => next_webkit_recovery_delay(&mut state, std::time::Instant::now()),
+                    Err(error) => {
+                        log::error!(
+                            "WebKit crash recovery state for window '{label_for_callback}' is unavailable: {error}"
+                        );
+                        return;
+                    }
+                };
+                let Some((delay, cooling_down)) = schedule else {
+                    return;
+                };
+
+                if cooling_down {
+                    log::warn!(
+                        "WebKit web process for window '{label_for_callback}' crashed repeatedly; delaying reload for {delay:?}"
+                    );
+                } else {
+                    log::warn!(
+                        "WebKit web process for window '{label_for_callback}' terminated ({reason:?}); reloading in {delay:?}"
+                    );
+                }
+
+                let app = app_for_callback.clone();
+                let label = label_for_callback.clone();
+                let state = state_for_callback.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(delay).await;
+
+                    match state.lock() {
+                        Ok(mut state) => state.recovery_pending = false,
+                        Err(error) => {
+                            log::error!(
+                                "WebKit crash recovery state for window '{label}' is unavailable: {error}"
+                            );
+                            return;
+                        }
+                    }
+
+                    let Some(window) = app.get_webview_window(&label) else {
+                        return;
+                    };
+                    if let Err(error) = window.reload() {
+                        log::error!(
+                            "Failed to reload window '{label}' after a WebKit crash: {error}"
+                        );
+                    }
+                });
+            });
+    }) {
+        log::error!("Failed to install WebKit crash recovery for window '{label}': {error}");
+    }
+}
+
 /// Open the DMM OAuth login flow inside a dedicated in-app WebviewWindow sharing the
 /// browser game `data_directory`. Intercepts the `dmmgameplayer://` callback redirect so
 /// the user doesn't need to copy/paste codes and WebKitGTK persists `.dmm.com` / `.dmm.co.jp`
@@ -601,32 +720,36 @@ async fn open_login_window(app: tauri::AppHandle, url: String) -> Result<(), Str
     }
 
     let app_handle = app.clone();
-    tauri::WebviewWindowBuilder::new(&app, LOGIN_LABEL, tauri::WebviewUrl::External(parsed))
-        .title("DMM Account Login — DMM Game Player (Native)")
-        .inner_size(520.0, 720.0)
-        .min_inner_size(420.0, 560.0)
-        .resizable(true)
-        .center()
-        .data_directory(shared_webview_data_dir())
-        .on_navigation(move |nav_url| {
-            if nav_url.scheme() == "dmmgameplayer" {
-                if let Some(parsed_uri) = UriSchemeHandler::parse(nav_url.as_str()) {
-                    let _ = app_handle.emit("uri-scheme-opened", parsed_uri);
+    let window =
+        tauri::WebviewWindowBuilder::new(&app, LOGIN_LABEL, tauri::WebviewUrl::External(parsed))
+            .title("DMM Account Login — DMM Game Player (Native)")
+            .inner_size(520.0, 720.0)
+            .min_inner_size(420.0, 560.0)
+            .resizable(true)
+            .center()
+            .data_directory(shared_webview_data_dir())
+            .on_navigation(move |nav_url| {
+                if nav_url.scheme() == "dmmgameplayer" {
+                    if let Some(parsed_uri) = UriSchemeHandler::parse(nav_url.as_str()) {
+                        let _ = app_handle.emit("uri-scheme-opened", parsed_uri);
+                    }
+                    if let Some(win) = app_handle.get_webview_window(LOGIN_LABEL) {
+                        let _ = win.close();
+                    }
+                    return false;
                 }
-                if let Some(win) = app_handle.get_webview_window(LOGIN_LABEL) {
-                    let _ = win.close();
-                }
-                return false;
-            }
-            true
-        })
-        .build()
-        .map_err(|e| {
-            api_error::local_error(
-                "could_not_create_the_browser_game_window",
-                &[("e", e.to_string())],
-            )
-        })?;
+                true
+            })
+            .build()
+            .map_err(|e| {
+                api_error::local_error(
+                    "could_not_create_the_browser_game_window",
+                    &[("e", e.to_string())],
+                )
+            })?;
+
+    #[cfg(target_os = "linux")]
+    install_webkit_crash_recovery(&window, app.clone());
 
     Ok(())
 }
@@ -799,6 +922,9 @@ async fn open_browser_game_window(
                 &[("e", e.to_string())],
             )
         })?;
+
+    #[cfg(target_os = "linux")]
+    install_webkit_crash_recovery(&win, app.clone());
 
     let inhibit_reason = title
         .as_deref()
@@ -1206,6 +1332,8 @@ pub fn run() {
             // Remembered window size/position, so the launcher comes back the way it was left.
             if let Some(window) = app.get_webview_window("main") {
                 restore_window_geometry(&window);
+                #[cfg(target_os = "linux")]
+                install_webkit_crash_recovery(&window, app.handle().clone());
             }
 
             // 自動起動: rewrite the XDG entry when it is enabled, so a moved binary is picked up.
@@ -1488,6 +1616,42 @@ mod install_path_tests {
         assert_eq!(
             saved.get("installed_version").and_then(|v| v.as_str()),
             Some("v1")
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod webkit_recovery_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn retries_webkit_crashes_with_backoff_and_a_cooldown() {
+        let started_at = Instant::now();
+        let mut state = WebkitRecoveryState::default();
+
+        assert_eq!(
+            next_webkit_recovery_delay(&mut state, started_at),
+            Some((Duration::from_secs(1), false))
+        );
+        assert!(next_webkit_recovery_delay(&mut state, started_at).is_none());
+
+        state.recovery_pending = false;
+        assert_eq!(
+            next_webkit_recovery_delay(&mut state, started_at + Duration::from_secs(2)),
+            Some((Duration::from_secs(2), false))
+        );
+
+        state.recovery_pending = false;
+        assert_eq!(
+            next_webkit_recovery_delay(&mut state, started_at + Duration::from_secs(4)),
+            Some((Duration::from_secs(4), false))
+        );
+
+        state.recovery_pending = false;
+        assert_eq!(
+            next_webkit_recovery_delay(&mut state, started_at + Duration::from_secs(10)),
+            Some((Duration::from_secs(51), true))
         );
     }
 }

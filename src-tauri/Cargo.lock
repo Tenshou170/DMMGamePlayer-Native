@@ -911,6 +911,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "time",
  "tokio",
+ "webkit2gtk",
  "x11rb",
 ]
 
