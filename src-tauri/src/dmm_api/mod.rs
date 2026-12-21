@@ -5,7 +5,7 @@ const API_BASE: &str = "https://apidgp-gameplayer.games.dmm.com";
 /// Notification/WS service. It answers plain HTTP too, but only with the
 /// `service_token` JWT from /v5/userinfo passed as `token` in the body.
 const WS_API_BASE: &str = "https://api-wsdgp.games.dmm.com";
-const DEFAULT_CLIENT_VERSION: &str = "5.5.29";
+const DEFAULT_CLIENT_VERSION: &str = "5.5.30";
 /// The official client includes its Electron runtime version in the API User-Agent.
 const CLIENT_ELECTRON_VERSION: &str = "45.3.3";
 /// Total attempts for one request when the failure is worth retrying.
@@ -94,6 +94,52 @@ fn parse_latest_version(text: &str) -> Option<String> {
     None
 }
 
+fn load_session(paths: &crate::paths::AppPaths) -> UserSession {
+    let session_file = paths.config_file("session.json");
+    let mut session = match crate::storage::read_json::<UserSession>(&session_file) {
+        crate::storage::Loaded::Present(session) => session,
+        _ => UserSession::default(),
+    };
+
+    // Carry forward the selected account once, without deleting any saved credentials.
+    let active_file = paths.config_file("active-account.json");
+    if let crate::storage::Loaded::Present(active) =
+        crate::storage::read_json::<serde_json::Value>(&active_file)
+        && let Some(profile_id) = active["profile_id"].as_str()
+        && profile_id.strip_prefix("profile-").is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    {
+        let profile_file = paths
+            .config
+            .join("accounts")
+            .join(format!("{profile_id}.json"));
+        if let crate::storage::Loaded::Present(profile_session) =
+            crate::storage::read_json::<UserSession>(&profile_file)
+        {
+            match crate::storage::write_json(&session_file, &profile_session, true) {
+                Ok(()) => {
+                    session = profile_session;
+                    if let Err(error) = std::fs::remove_file(&active_file) {
+                        crate::logging::log_line(
+                            paths,
+                            &format!("Failed to clear migrated account selection: {error}"),
+                        );
+                    }
+                }
+                Err(error) => {
+                    crate::logging::log_line(
+                        paths,
+                        &format!("Failed to migrate the selected account session: {error}"),
+                    );
+                }
+            }
+        }
+    }
+
+    session
+}
+
 pub mod types;
 pub use types::*;
 
@@ -172,13 +218,7 @@ impl DmmClient {
         let paths = crate::paths::AppPaths::from_xdg();
         let config_dir = paths.config.clone();
 
-        let mut session = UserSession::default();
-        let session_file = paths.config_file("session.json");
-        if let crate::storage::Loaded::Present(parsed) =
-            crate::storage::read_json::<UserSession>(&session_file)
-        {
-            session = parsed;
-        }
+        let session = load_session(&paths);
 
         // Dynamic client version handling
         let mut version = DEFAULT_CLIENT_VERSION.to_string();
@@ -291,6 +331,65 @@ impl DmmClient {
             }
             return Err(ApiError::classify(endpoint, status, &res));
         }
+    }
+}
+
+#[cfg(test)]
+mod session_migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_selected_profile_without_deleting_saved_credentials() {
+        let config_dir = std::env::temp_dir().join(format!(
+            "dmmgp-native-session-migration-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let accounts_dir = config_dir.join("accounts");
+        std::fs::create_dir_all(&accounts_dir).unwrap();
+        let legacy = UserSession {
+            access_token: Some("legacy-token".into()),
+            ..UserSession::default()
+        };
+        let selected = UserSession {
+            access_token: Some("selected-token".into()),
+            ..UserSession::default()
+        };
+        let legacy_file = config_dir.join("session.json");
+        let selected_file = accounts_dir.join("profile-123.json");
+        let active_file = config_dir.join("active-account.json");
+        crate::storage::write_json(&legacy_file, &legacy, true).unwrap();
+        crate::storage::write_json(&selected_file, &selected, true).unwrap();
+        crate::storage::write_json(
+            &active_file,
+            &serde_json::json!({"profile_id": "profile-123"}),
+            true,
+        )
+        .unwrap();
+
+        let paths = crate::paths::AppPaths {
+            config: config_dir.clone(),
+            state: config_dir.join("state"),
+            cache: config_dir.join("cache"),
+            data: config_dir.join("data"),
+        };
+        assert_eq!(
+            load_session(&paths).access_token.as_deref(),
+            Some("selected-token")
+        );
+        let crate::storage::Loaded::Present(saved) =
+            crate::storage::read_json::<UserSession>(&legacy_file)
+        else {
+            panic!("the selected session was not migrated");
+        };
+        assert_eq!(saved.access_token.as_deref(), Some("selected-token"));
+        assert!(selected_file.exists());
+        assert!(!active_file.exists());
+
+        std::fs::remove_dir_all(config_dir).unwrap();
     }
 }
 
@@ -555,8 +654,8 @@ mod compatibility_tests {
     #[test]
     fn user_agent_carries_the_client_version() {
         assert_eq!(
-            build_user_agent("5.5.29"),
-            format!("DMMGamePlayer5-Win/5.5.29 Electron/{CLIENT_ELECTRON_VERSION}")
+            build_user_agent("5.5.30"),
+            format!("DMMGamePlayer5-Win/5.5.30 Electron/{CLIENT_ELECTRON_VERSION}")
         );
     }
 

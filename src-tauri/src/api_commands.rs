@@ -1,6 +1,16 @@
 use super::*;
 use crate::dmm_api::{GameItem, UserSession};
 
+fn clear_auth_webview(app: &tauri::AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label == "dmm-login" || label.starts_with("browser-game-") {
+            let _ = window.clear_all_browsing_data();
+            let _ = window.close();
+        }
+    }
+    let _ = std::fs::remove_dir_all(crate::paths::AppPaths::from_xdg().webview_data_dir());
+}
+
 #[tauri::command]
 pub(super) async fn get_login_url(state: State<'_, AppState>) -> Result<String, String> {
     let client = state.client.read().await;
@@ -792,13 +802,7 @@ pub(super) async fn logout(
     let mut client = state.client.write().await;
     client.logout().await?;
     drop(client);
-    for (label, win) in app.webview_windows() {
-        if label == "dmm-login" || label.starts_with("browser-game-") {
-            let _ = win.clear_all_browsing_data();
-            let _ = win.close();
-        }
-    }
-    let _ = std::fs::remove_dir_all(crate::paths::AppPaths::from_xdg().webview_data_dir());
+    clear_auth_webview(&app);
     Ok(())
 }
 

@@ -73,8 +73,8 @@ mod tests {
 
     #[test]
     fn parses_the_published_version_from_latest_yml() {
-        let feed = "version: 5.5.29\nfiles:\n  - url: DMMGamePlayer-Setup-5.5.29.exe\npath: DMMGamePlayer-Setup-5.5.29.exe\n";
-        assert_eq!(parse_latest_version(feed), Some("5.5.29".to_string()));
+        let feed = "version: 5.5.30\nfiles:\n  - url: DMMGamePlayer-Setup-5.5.30.exe\npath: DMMGamePlayer-Setup-5.5.30.exe\n";
+        assert_eq!(parse_latest_version(feed), Some("5.5.30".to_string()));
     }
 
     #[test]
@@ -82,6 +82,6 @@ mod tests {
         assert_eq!(parse_latest_version("files:\n  - url: x\n"), None);
         assert_eq!(parse_latest_version("version:\n"), None);
         assert_eq!(parse_latest_version("version: latest\n"), None);
-        assert_eq!(parse_latest_version("version: 5.5.29-beta\n"), None);
+        assert_eq!(parse_latest_version("version: 5.5.30-beta\n"), None);
     }
 }
