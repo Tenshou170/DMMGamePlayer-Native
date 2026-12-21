@@ -85,7 +85,7 @@ let
     # Pinned by `packaging/nix/package.nix` so the sandbox needs no network. Refresh it after
     # changing package-lock.json: run `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`
     # and paste the resulting hash here.
-    npmDepsHash = "sha256-pNRJGDRtZXlulXHak6qfy4aQmLki6Ww22CZ5E62kftU=";
+    npmDepsHash = "sha256-OSl1F7y02AAG+KMqHPewogpIufiAWKQ+EjLHRok+0iw=";
 
     buildPhase = ''
       runHook preBuild
