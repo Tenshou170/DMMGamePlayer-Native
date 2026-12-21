@@ -1,7 +1,7 @@
 {
   "name": "dmmgp-native",
   "displayName": "DMM Game Player (Native)",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Community-built Linux client for DMM GAMES and FANZA GAMES",
   "homepage": "https://github.com/Tenshou170/DMMGamePlayer-Native",
   "type": "module",
