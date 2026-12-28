@@ -15,20 +15,20 @@ pkgs.mkShell {
   ];
 
   buildInputs = with pkgs; [
-    glib
-    gtk3
-    gdk-pixbuf
-    pango
-    cairo
-    harfbuzz
     at-spi2-atk
     atkmm
+    cairo
+    gdk-pixbuf
+    glib
+    gtk3
+    harfbuzz
+    libayatana-appindicator
     librsvg
     libsoup_3
-    webkitgtk_4_1
     openssl
+    pango
+    webkitgtk_4_1
     zlib
-    libayatana-appindicator
   ];
 
   shellHook = ''

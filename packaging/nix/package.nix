@@ -11,22 +11,22 @@
 #
 # Consumed by `flake.nix` at the repository root; `src` below is the whole checkout.
 {
-  lib,
-  stdenv,
   buildNpmPackage,
-  rustPlatform,
-  pkg-config,
-  wrapGAppsHook3,
-  makeWrapper,
+  curl,
   glib,
   gtk3,
+  lib,
+  libayatana-appindicator,
   librsvg,
   libsoup_3,
-  webkitgtk_4_1,
+  makeWrapper,
   openssl,
-  libayatana-appindicator,
+  pkg-config,
+  rustPlatform,
+  stdenv,
+  webkitgtk_4_1,
+  wrapGAppsHook3,
   xdg-utils,
-  curl,
 }:
 
 let
@@ -60,18 +60,18 @@ let
         || excludedNixResults
         || excludedMobileIcons
         || builtins.elem base [
-          "node_modules"
-          "build"
-          ".svelte-kit"
-          "target"
-          "dist"
-          ".git"
-          ".direnv"
-          "re"
           ".cloud-attachments"
+          ".direnv"
           ".freebuff"
+          ".git"
+          ".svelte-kit"
           "auth.json"
+          "build"
+          "dist"
+          "node_modules"
+          "re"
           "session.json"
+          "target"
           "token.json"
         ]
       );
@@ -85,7 +85,7 @@ let
     # Pinned by `packaging/nix/package.nix` so the sandbox needs no network. Refresh it after
     # changing package-lock.json: run `nix run nixpkgs#prefetch-npm-deps -- package-lock.json`
     # and paste the resulting hash here.
-    npmDepsHash = "sha256-FwUTMFSR/CBpPE7p0gOWdtHn7YH/53++ZnDzydfmHy0=";
+    npmDepsHash = "sha256-SAMB8p1B0CE9z1nn6/6T263AyTJnnuPp0saXZAkxtCA=";
 
     buildPhase = ''
       runHook preBuild
@@ -124,20 +124,20 @@ rustPlatform.buildRustPackage {
   '';
 
   nativeBuildInputs = [
+    makeWrapper
     pkg-config
     wrapGAppsHook3
-    makeWrapper
   ];
 
   buildInputs = [
     glib
     gtk3
-    librsvg
-    libsoup_3
-    webkitgtk_4_1
-    openssl
     # Loaded with dlopen by the tray, so it needs to be on the runtime search path.
     libayatana-appindicator
+    librsvg
+    libsoup_3
+    openssl
+    webkitgtk_4_1
   ];
 
   postInstall = ''
@@ -148,7 +148,7 @@ rustPlatform.buildRustPackage {
   # to curl for the WebView2 Evergreen installer when winetricks lacks the verb.
   postFixup = ''
     wrapProgram $out/bin/${pname} \
-      --prefix PATH : ${lib.makeBinPath [ xdg-utils curl ]} \
+      --prefix PATH : ${lib.makeBinPath [ curl xdg-utils ]} \
       --prefix LD_LIBRARY_PATH : ${libayatana-appindicator}/lib
   '';
 

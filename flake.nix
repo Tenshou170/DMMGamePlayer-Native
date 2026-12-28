@@ -36,5 +36,11 @@
       overlays.default = final: _prev: {
         "${projectName}" = final.callPackage ./packaging/nix/package.nix { };
       };
+
+      devShells = forAllSystems (
+        _system: pkgs: {
+          default = import ./shell.nix { inherit pkgs; };
+        }
+      );
     };
 }
