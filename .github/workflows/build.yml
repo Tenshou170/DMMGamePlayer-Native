@@ -26,9 +26,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential pkg-config dpkg-dev fakeroot \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
-            libssl-dev librsvg2-dev libayatana-appindicator3-dev
+            build-essential \
+            dpkg-dev \
+            fakeroot \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libsoup-3.0-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            pkg-config
 
       - run: npm ci
       - run: ./packaging/build-packages.sh deb tar
@@ -47,13 +54,20 @@ jobs:
     steps:
       - name: Install checkout and build tools
         run: |
-          dnf install -y dnf-plugins-core git tar gzip curl ca-certificates
+          dnf install -y ca-certificates curl dnf-plugins-core git gzip tar
           dnf config-manager --set-enabled crb
           dnf install -y epel-release
           dnf install -y \
-            gcc make pkgconf-pkg-config rpm-build \
-            gtk3-devel webkit2gtk4.1-devel libsoup3-devel \
-            openssl-devel librsvg2-devel libayatana-appindicator-gtk3-devel
+            gcc \
+            gtk3-devel \
+            libayatana-appindicator-gtk3-devel \
+            librsvg2-devel \
+            libsoup3-devel \
+            make \
+            openssl-devel \
+            pkgconf-pkg-config \
+            rpm-build \
+            webkit2gtk4.1-devel
 
       - uses: actions/checkout@v7
         with:
@@ -64,7 +78,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable # stable
+      - uses: dtolnay/rust-toolchain@stable
 
       - run: npm ci
       - run: ./packaging/build-packages.sh rpm
@@ -84,8 +98,19 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            git nodejs npm rust cargo python pkgconf gtk3 webkit2gtk-4.1 \
-            libsoup3 openssl librsvg xdg-utils
+            cargo \
+            git \
+            gtk3 \
+            librsvg \
+            libsoup3 \
+            nodejs \
+            npm \
+            openssl \
+            pkgconf \
+            python \
+            rust \
+            webkit2gtk-4.1 \
+            xdg-utils
 
       - uses: actions/checkout@v7
         with:
