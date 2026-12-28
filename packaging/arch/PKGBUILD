@@ -3,8 +3,9 @@
 # Build with `./packaging/build-packages.sh arch` from the repository root. The
 # wrapper stages this PKGBUILD and its source archive outside the checkout.
 #
-# The launcher is native (GTK/WebKitGTK); Proton (Steam Proton, GE-Proton, or
-# umu-run) is only needed at runtime to start the Windows games themselves.
+# The launcher is native (GTK/WebKitGTK); Proton (managed under
+# ~/.local/share/dmmgp-native/runners/, Steam Proton, GE-Proton, or umu-run)
+# is only needed at runtime to start the Windows games themselves.
 
 package_json="${DMMGP_PACKAGE_JSON:-../../package.json}"
 pkgname="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$package_json")"
@@ -14,18 +15,36 @@ pkgdesc='Independent Linux-native reimplementation of DMM Game Player'
 url='https://github.com/Tenshou170/DMMGamePlayer-Native'
 arch=('x86_64')
 license=('MIT')
-depends=('glibc' 'gcc-libs' 'gtk3' 'webkit2gtk-4.1' 'libsoup3' 'openssl' 'xdg-utils')
-makedepends=('cargo' 'rust' 'nodejs' 'npm' 'pkgconf' 'python' 'librsvg')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'gtk3'
+  'libsoup3'
+  'openssl'
+  'webkit2gtk-4.1'
+  'xdg-utils'
+)
+makedepends=(
+  'cargo'
+  'librsvg'
+  'nodejs'
+  'npm'
+  'pkgconf'
+  'python'
+  'rust'
+)
 optdepends=(
+  'curl: fallback WebView2 Evergreen installer download'
+  'gamemode: optional GameMode wrapper support on launch'
+  'gamescope: optional Gamescope compositor wrapper support'
+  'libayatana-appindicator: system tray icon support'
+  'mangohud: optional MangoHud overlay support'
+  'noto-fonts-cjk: Japanese and Chinese text rendering'
   'steam: provides Proton builds for running Windows games (recommended)'
   'umu-launcher: run Proton builds cleanly via umu-run (recommended)'
+  'vulkan-tools: Vulkan adapter info in the diagnostics view'
   'winetricks: prefix tweaks and WebView2 runtime setup via umu-run'
   'xdg-desktop-portal: native folder picker and desktop notifications'
-  'libayatana-appindicator: system tray icon support'
-  'noto-fonts-cjk: Japanese text rendering for store and game titles'
-  'gamemode: optional GameMode wrapper support on launch'
-  'vulkan-tools: Vulkan adapter info in the diagnostics view'
-  'curl: fallback WebView2 Evergreen installer download'
 )
 install="$pkgname.install"
 options=(!lto !debug)

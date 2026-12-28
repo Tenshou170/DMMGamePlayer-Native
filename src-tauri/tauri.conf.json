@@ -45,14 +45,14 @@
       "deb": {
         "depends": ["libssl3 | libssl3t64", "xdg-utils"],
         "recommends": [
-          "xdg-desktop-portal",
-          "libayatana-appindicator3-1 | libappindicator3-1",
+          "curl",
           "fonts-noto-cjk",
+          "gamemode",
+          "libayatana-appindicator3-1 | libappindicator3-1",
           "steam-installer | steam",
           "umu-launcher",
           "winetricks",
-          "gamemode",
-          "curl"
+          "xdg-desktop-portal"
         ],
         "desktopTemplate": "../packaging/dmmgp-native.desktop.template",
         "postInstallScript": "../packaging/deb/postinst",
@@ -65,22 +65,22 @@
       },
       "rpm": {
         "depends": [
-          "(webkit2gtk4.1 or libwebkit2gtk-4_1-0)",
           "(gtk3 or libgtk-3-0)",
           "(libsoup3 or libsoup-3_0-0)",
-          "libssl.so.3()(64bit)",
+          "(webkit2gtk4.1 or libwebkit2gtk-4_1-0)",
           "libcrypto.so.3()(64bit)",
+          "libssl.so.3()(64bit)",
           "xdg-utils"
         ],
         "recommends": [
-          "xdg-desktop-portal",
-          "(libayatana-appindicator-gtk3 or libappindicator-gtk3)",
           "(google-noto-sans-cjk-fonts or noto-sans-cjk-fonts or fonts-noto-cjk)",
+          "(libayatana-appindicator-gtk3 or libappindicator-gtk3)",
+          "curl",
+          "gamemode",
           "steam",
           "umu-launcher",
           "winetricks",
-          "gamemode",
-          "curl"
+          "xdg-desktop-portal"
         ],
         "desktopTemplate": "../packaging/dmmgp-native.desktop.template",
         "postInstallScript": "../packaging/deb/postinst",
