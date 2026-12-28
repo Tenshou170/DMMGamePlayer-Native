@@ -41,10 +41,9 @@ async fn prefix_tool_targets(
     )
 }
 
-/// Which Direct3D translation layers the prefix used by the selected runner actually loads. Proton
-/// deploys its own DXVK/VKD3D-Proton during launch; a system Wine prefix has them only when the
-/// winetricks verbs below were run against it. `product_id` scopes the answer to a per-game runner
-/// or prefix, and the result carries the resolved path so the UI can name it.
+/// Which Direct3D translation layers the prefix used by the selected Proton runner actually loads.
+/// Proton deploys its own DXVK/VKD3D-Proton during launch. `product_id` scopes the answer to a
+/// per-game runner or prefix, and the result carries the resolved path so the UI can name it.
 #[tauri::command]
 pub(super) async fn get_d3d_status(
     product_id: Option<String>,
@@ -63,6 +62,8 @@ pub(super) async fn get_diagnostics(
 ) -> Result<DiagnosticsReport, String> {
     let (runner, prefix, use_umu) = prefix_tool_targets(product_id.as_deref(), state.inner()).await;
     let proton_managed = RunnerManager::is_proton_runner(&runner);
+    let wow64_supported =
+        proton_managed && crate::runner::detect_wow64_support(&RunnerManager::proton_root(&runner));
     let effective_prefix = RunnerManager::effective_prefix(&runner, &prefix);
     let layers = d3d::status(&effective_prefix, proton_managed);
     // UMU version probing can take seconds on a broken install; keep it off the UI thread.
@@ -81,6 +82,7 @@ pub(super) async fn get_diagnostics(
         runner,
         prefix: effective_prefix.to_string_lossy().to_string(),
         proton_managed,
+        wow64_supported,
         dxvk: layers.dxvk,
         vkd3d: layers.vkd3d,
         umu_version,
@@ -257,6 +259,7 @@ pub(super) async fn perform_launch(
         concurrent_prefix_launch,
         prefer_discrete_gpu,
         &performance_options,
+        Some(&product_id),
     )?;
     let pid = child.id();
     #[cfg(target_os = "linux")]
@@ -556,6 +559,43 @@ pub(super) fn get_default_game_prefix(product_id: String, state: State<'_, AppSt
         .to_string()
 }
 
+const MAX_SAVEDATA_BACKUPS: usize = 10;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub(super) struct SavedataBackupInfo {
+    filename: String,
+    path: String,
+    size_bytes: u64,
+    created_at: u64,
+}
+
+fn prune_old_backups(backup_dir: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(backup_dir) else {
+        return;
+    };
+    let mut archives: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !(name.starts_with("savedata-") && name.ends_with(".tar.gz")) {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Some((modified, entry.path()))
+        })
+        .collect();
+    archives.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (_, path) in archives.into_iter().skip(keep.max(1)) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 #[tauri::command]
 pub(super) async fn backup_prefix_savedata(
     product_id: String,
@@ -585,7 +625,155 @@ pub(super) async fn backup_prefix_savedata(
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
+    prune_old_backups(&backup_dir, MAX_SAVEDATA_BACKUPS);
     Ok(archive_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub(super) fn list_savedata_backups(
+    product_id: String,
+    state: State<'_, AppState>,
+) -> Vec<SavedataBackupInfo> {
+    let backup_dir = state.paths.data.join("savedata-backups").join(&product_id);
+    let Ok(entries) = fs::read_dir(backup_dir) else {
+        return Vec::new();
+    };
+    let mut list: Vec<SavedataBackupInfo> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let filename = entry.file_name().to_string_lossy().to_string();
+            if !(filename.starts_with("savedata-") && filename.ends_with(".tar.gz")) {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            let created_at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            Some(SavedataBackupInfo {
+                filename,
+                path: entry.path().to_string_lossy().to_string(),
+                size_bytes: meta.len(),
+                created_at,
+            })
+        })
+        .collect();
+    list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+    list
+}
+
+#[tauri::command]
+pub(super) async fn restore_prefix_savedata(
+    product_id: String,
+    filename: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+        || !filename.starts_with("savedata-")
+        || !filename.ends_with(".tar.gz")
+    {
+        return Err("Invalid backup filename".to_string());
+    }
+    let (runner, prefix, _) = prefix_tool_targets(Some(&product_id), state.inner()).await;
+    let effective_prefix = RunnerManager::effective_prefix(&runner, &prefix);
+    let archive_path = state
+        .paths
+        .data
+        .join("savedata-backups")
+        .join(&product_id)
+        .join(&filename);
+    if !archive_path.is_file() {
+        return Err("Backup archive not found".to_string());
+    }
+    fs::create_dir_all(&effective_prefix).map_err(|e| e.to_string())?;
+    let output = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(&effective_prefix)
+        .arg("--no-same-owner")
+        .arg("drive_c/users")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+/// Run an arbitrary `.exe`, `.bat`, `.cmd`, `.msi`, or `.reg` file inside a game's Proton prefix.
+#[tauri::command]
+pub(super) async fn run_file_in_prefix(
+    product_id: String,
+    file_path: String,
+    state: State<'_, AppState>,
+) -> Result<u32, String> {
+    let target = PathBuf::from(&file_path);
+    if !target.is_file() {
+        return Err(format!("File not found: {}", target.display()));
+    }
+    let ext = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "exe" | "bat" | "cmd" | "msi" | "reg") {
+        return Err("Unsupported file type (expected .exe, .bat, .cmd, .msi, or .reg)".to_string());
+    }
+
+    let (runner, prefix, use_umu) = prefix_tool_targets(Some(&product_id), state.inner()).await;
+    let runner = RunnerManager::resolve_proton_runner(&runner)?;
+    let init_runner = runner.clone();
+    let init_prefix = prefix.clone();
+    tokio::task::spawn_blocking(move || {
+        RunnerManager::ensure_proton_prefix_initialized(&init_runner, &init_prefix, use_umu)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let mut cmd = if use_umu && let Some(umu_bin) = RunnerManager::find_umu_run() {
+        let mut c = std::process::Command::new(umu_bin);
+        c.env("PROTONPATH", RunnerManager::proton_root(&runner));
+        c.env("WINEPREFIX", proton_data_path(&prefix));
+        c.env("GAMEID", "umu-default");
+        c.env("STORE", "none");
+        c.env("UMU_USE_STEAM", "0");
+        c
+    } else {
+        let mut c = std::process::Command::new(&runner);
+        c.arg("run");
+        c.env("STEAM_COMPAT_DATA_PATH", proton_data_path(&prefix));
+        c.env(
+            "WINEPREFIX",
+            RunnerManager::effective_prefix(&runner, &prefix),
+        );
+        c
+    };
+
+    if ext == "reg" {
+        cmd.arg("regedit").arg(&target);
+    } else if ext == "msi" {
+        cmd.arg("msiexec").arg("/i").arg(&target);
+    } else {
+        cmd.arg(&target);
+    }
+    if let Some(parent) = target.parent() {
+        cmd.current_dir(parent);
+    }
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(child.id())
+}
+
+#[tauri::command]
+pub(super) fn export_steam_shortcut(
+    product_id: String,
+    title: String,
+) -> Result<Vec<String>, String> {
+    crate::steam_shortcut::export_game_shortcut(&product_id, &title)
 }
 
 #[tauri::command]

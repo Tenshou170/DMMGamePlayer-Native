@@ -9,6 +9,7 @@
     RunnerInfo,
     RunnerSettings,
     GameShortcutState,
+    SavedataBackupInfo,
     VerifyResult,
   } from "#lib/types.js";
   import Button from "./Button.svelte";
@@ -78,6 +79,64 @@
 
   let newEnvKey = $state("");
   let newEnvVal = $state("");
+  let steamExportBusy = $state(false);
+  let steamExportStatus = $state("");
+  let runFilePath = $state("");
+  let runFileBusy = $state(false);
+  let savedataBackups = $state<SavedataBackupInfo[] | null>(null);
+  let savedataRestoreBusy = $state(false);
+
+  async function handleExportSteamShortcut() {
+    steamExportBusy = true;
+    steamExportStatus = "";
+    try {
+      const updated = await api.exportSteamShortcut(game.product_id, game.title);
+      steamExportStatus = t("exported_to_steam", { count: updated.length });
+    } catch (error) {
+      steamExportStatus = formatApiError(error);
+    } finally {
+      steamExportBusy = false;
+    }
+  }
+
+  async function handleRunFileInPrefix() {
+    const trimmed = runFilePath.trim();
+    if (!trimmed) return;
+    runFileBusy = true;
+    gamePrefixStatus = "";
+    try {
+      const pid = await api.runFileInPrefix(game.product_id, trimmed);
+      gamePrefixStatus = t("run_file_started", { pid });
+    } catch (error) {
+      gamePrefixStatus = formatApiError(error);
+    } finally {
+      runFileBusy = false;
+    }
+  }
+
+  async function handleLoadSavedataBackups() {
+    try {
+      savedataBackups = await api.listSavedataBackups(game.product_id);
+      if (savedataBackups.length === 0) {
+        gamePrefixStatus = t("no_savedata_backups");
+      }
+    } catch (error) {
+      gamePrefixStatus = formatApiError(error);
+    }
+  }
+
+  async function handleRestoreSavedata(filename: string) {
+    savedataRestoreBusy = true;
+    gamePrefixStatus = "";
+    try {
+      await api.restorePrefixSavedata(game.product_id, filename);
+      gamePrefixStatus = t("restore_savedata_done", { filename });
+    } catch (error) {
+      gamePrefixStatus = formatApiError(error);
+    } finally {
+      savedataRestoreBusy = false;
+    }
+  }
 
   let hasOverrides = $derived(
     !!(
@@ -233,6 +292,48 @@
             <div class="verb-status-line">{gamePrefixStatus}</div>
           {/if}
         {/if}
+        <div class="path-with-buttons" style="margin-top: 8px;">
+          <input
+            type="text"
+            class="settings-text-input"
+            bind:value={runFilePath}
+            placeholder={t("run_file_placeholder")}
+          />
+          <Button
+            variant="flat"
+            disabled={runFileBusy || !runFilePath.trim()}
+            onclick={() => void handleRunFileInPrefix()}
+          >
+            {t("run_file_in_prefix")}
+          </Button>
+        </div>
+        <div class="winetricks-buttons-row" style="margin-top: 6px;">
+          <Button
+            variant="flat"
+            size="sm"
+            disabled={savedataRestoreBusy}
+            onclick={() => void handleLoadSavedataBackups()}
+          >
+            {t("restore_savedata")}
+          </Button>
+        </div>
+        {#if savedataBackups && savedataBackups.length > 0}
+          <div class="env-table" style="margin-top: 6px;">
+            {#each savedataBackups as backup (backup.filename)}
+              <div class="env-row">
+                <span class="env-key">{backup.filename}</span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={savedataRestoreBusy}
+                  onclick={() => void handleRestoreSavedata(backup.filename)}
+                >
+                  {t("restore_savedata")}
+                </Button>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
 
       <!-- Shortcuts: the freedesktop entries can be re-created at any time -->
@@ -256,7 +357,17 @@
           >
             {gameShortcutState?.on_desktop ? t("re_create_on_desktop") : t("add_to_desktop")}
           </Button>
+          <Button
+            variant="secondary"
+            onclick={() => void handleExportSteamShortcut()}
+            disabled={steamExportBusy}
+          >
+            {t("export_to_steam")}
+          </Button>
         </div>
+        {#if steamExportStatus}
+          <div class="verb-status-line" style="margin-top: 6px;">{steamExportStatus}</div>
+        {/if}
         <p class="form-hint">
           {#if gameShortcutState && !gameShortcutState.desktop_dir}
             {t("no_desktop_folder_so_only")}
@@ -373,6 +484,11 @@
               gamescopeHeight: t("gamescope_height"),
               gamescopeFps: t("gamescope_fps_limit"),
               gamescopeFullscreen: t("gamescope_fullscreen"),
+              fpsLimit: t("fps_limit"),
+              hdr: t("enable_hdr"),
+              wayland: t("enable_wayland"),
+              wow64: t("enable_wow64"),
+              notInstalled: t("tool_not_installed"),
             }}
           />
 
