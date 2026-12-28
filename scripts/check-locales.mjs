@@ -51,6 +51,17 @@ const BACKEND_TEXT_ALLOWLIST = new Set([
   "選択",
   "インストール先フォルダを選択",
   "ゲームをダウンロード中",
+  // CLI desktop notifications: the CLI can run without the webview, so it carries its own texts.
+  "ゲームを起動しました",
+  "ゲームの起動に失敗しました: {detail}",
+  "起動に失敗しました",
+  "ゲームを起動するには、ブラウザで DMM のサインインを完了してください。",
+  "サインインが必要です",
+  "游戏已启动",
+  "无法启动游戏：{detail}",
+  "启动失败",
+  "请在浏览器中完成 DMM 登录以继续启动游戏。",
+  "需要登录",
 ]);
 
 /** Every `  "key": ...` entry at the top level of a catalog object. */

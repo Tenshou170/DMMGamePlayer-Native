@@ -30,6 +30,130 @@ struct LaunchRequest {
     game_type: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum NotificationUrgency {
+    #[default]
+    Low,
+    Normal,
+    Critical,
+}
+
+impl NotificationUrgency {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "low" => Ok(Self::Low),
+            "normal" => Ok(Self::Normal),
+            "critical" => Ok(Self::Critical),
+            other => Err(format!(
+                "Invalid urgency: {other} (expected low, normal, or critical)"
+            )),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn as_notify_send_arg(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::Critical => "critical",
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn portal_priority(self) -> crate::portal::NotificationPriority {
+        match self {
+            Self::Low => crate::portal::NotificationPriority::Low,
+            Self::Normal => crate::portal::NotificationPriority::Normal,
+            Self::Critical => crate::portal::NotificationPriority::Urgent,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CliLocale {
+    Ja,
+    En,
+    Zh,
+}
+
+#[cfg(target_os = "linux")]
+impl CliLocale {
+    fn from_code(code: &str) -> Option<Self> {
+        let code = code.trim().to_ascii_lowercase();
+        if code.starts_with("ja") {
+            Some(Self::Ja)
+        } else if code.starts_with("zh") {
+            Some(Self::Zh)
+        } else if code.starts_with("en") {
+            Some(Self::En)
+        } else {
+            None
+        }
+    }
+
+    /// Prefer the app's saved UI language, then the session locale, then English.
+    fn detect(paths: &AppPaths) -> Self {
+        if let storage::Loaded::Present(value) =
+            storage::read_json::<serde_json::Value>(&paths.config_file("ui-state.json"))
+            && let Some(locale) = value
+                .get("language")
+                .and_then(|language| language.as_str())
+                .and_then(Self::from_code)
+        {
+            return locale;
+        }
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Some(value) = std::env::var_os(key)
+                && let Some(locale) = Self::from_code(&value.to_string_lossy())
+            {
+                return locale;
+            }
+        }
+        Self::En
+    }
+
+    fn launched(self) -> &'static str {
+        match self {
+            Self::Ja => "ゲームを起動しました",
+            Self::En => "Game launched",
+            Self::Zh => "游戏已启动",
+        }
+    }
+
+    fn launch_failed_title(self) -> &'static str {
+        match self {
+            Self::Ja => "起動に失敗しました",
+            Self::En => "Launch failed",
+            Self::Zh => "启动失败",
+        }
+    }
+
+    fn launch_failed_body(self, detail: &str) -> String {
+        match self {
+            Self::Ja => format!("ゲームの起動に失敗しました: {detail}"),
+            Self::En => format!("Could not launch the game: {detail}"),
+            Self::Zh => format!("无法启动游戏：{detail}"),
+        }
+    }
+
+    fn sign_in_title(self) -> &'static str {
+        match self {
+            Self::Ja => "サインインが必要です",
+            Self::En => "Sign-in required",
+            Self::Zh => "需要登录",
+        }
+    }
+
+    fn sign_in_body(self) -> &'static str {
+        match self {
+            Self::Ja => "ゲームを起動するには、ブラウザで DMM のサインインを完了してください。",
+            Self::En => "Complete DMM sign-in in your browser to continue launching the game.",
+            Self::Zh => "请在浏览器中完成 DMM 登录以继续启动游戏。",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliAction {
     Help,
@@ -49,7 +173,11 @@ enum CliAction {
     },
     Launch {
         request: LaunchRequest,
-        notify_on_success: bool,
+        notify: bool,
+        urgency: NotificationUrgency,
+    },
+    Stop {
+        product_id: String,
     },
     Install {
         product_id: String,
@@ -376,7 +504,9 @@ GAME & LIBRARY COMMANDS:
   list-browser-games [--json]           List owned DMM/FANZA browser games
   install <PRODUCT_ID> [--dir <PATH>] [--type <GCL|ACL>]
                                         Download and install a game headlessly
-  launch <PRODUCT_ID> [--notify]        Launch an installed game via Proton/UMU
+  launch <PRODUCT_ID> [--notify] [--urgency <low|normal|critical>]
+                                        Launch an installed game via Proton/UMU
+  stop <PRODUCT_ID>                     Stop running game processes by product ID
   uninstall <PRODUCT_ID> [--type <GCL|ACL>]
                                         Uninstall a game and remove its shortcut
   handle-protocol <dmmgameplayer://...> Handle a dmmgameplayer:// URI
@@ -421,7 +551,8 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
     {
         return Some(request.map(|request| CliAction::Launch {
             request,
-            notify_on_success: true,
+            notify: true,
+            urgency: NotificationUrgency::Low,
         }));
     }
 
@@ -440,14 +571,21 @@ fn parse_cli_action(args: &[String]) -> Option<Result<CliAction, String>> {
             json: rest.iter().any(|a| a == "--json"),
         })),
         "launch" => Some(parse_launch_cmd_args(rest).and_then(
-            |(product_id, requested_notification)| {
+            |(product_id, requested_notification, urgency)| {
                 validate_launch_request(product_id, None).map(|request| CliAction::Launch {
                     request,
-                    notify_on_success: requested_notification || launched_from_desktop_entry(),
+                    notify: requested_notification || launched_from_desktop_entry(),
+                    urgency,
                 })
             },
         )),
         "install" => Some(parse_install_args(rest)),
+        "stop" => Some(match rest.first() {
+            Some(product_id) => validate_product_id(product_id).map(|_| CliAction::Stop {
+                product_id: product_id.to_string(),
+            }),
+            None => Err("Usage: dmmgp-native stop <PRODUCT_ID>".to_string()),
+        }),
         "uninstall" => Some(parse_product_cmd_args("uninstall", rest).and_then(
             |(product_id, game_type)| {
                 validate_product_id(&product_id)?;
@@ -538,21 +676,31 @@ fn parse_auth_args(args: &[String]) -> Result<CliAction, String> {
     Ok(CliAction::Auth { code, url })
 }
 
-fn parse_launch_cmd_args(args: &[String]) -> Result<(String, bool), String> {
+fn parse_launch_cmd_args(args: &[String]) -> Result<(String, bool, NotificationUrgency), String> {
     let mut product_id = None;
-    let mut notify_on_success = false;
-    for arg in args {
-        match arg.as_str() {
-            "--notify" if !notify_on_success => notify_on_success = true,
+    let mut notify = false;
+    let mut urgency = NotificationUrgency::Low;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--notify" if !notify => notify = true,
+            "--urgency" => {
+                i += 1;
+                let value = args.get(i).ok_or("Missing value for --urgency in launch")?;
+                urgency = NotificationUrgency::parse(value)?;
+            }
             value if !value.starts_with('-') && product_id.is_none() => {
                 product_id = Some(value.to_string())
             }
             other => return Err(format!("Unexpected argument in launch: {other}")),
         }
+        i += 1;
     }
-    let product_id = product_id
-        .ok_or_else(|| "Usage: dmmgp-native launch <product-id> [--notify]".to_string())?;
-    Ok((product_id, notify_on_success))
+    let product_id = product_id.ok_or_else(|| {
+        "Usage: dmmgp-native launch <product-id> [--notify] [--urgency <low|normal|critical>]"
+            .to_string()
+    })?;
+    Ok((product_id, notify, urgency))
 }
 
 #[cfg(target_os = "linux")]
@@ -686,8 +834,10 @@ async fn execute_cli_action(action: CliAction) -> Result<(), String> {
         CliAction::ListBrowserGames { json } => cli_list_browser_games(json).await,
         CliAction::Launch {
             request,
-            notify_on_success,
-        } => launch(request, notify_on_success).await,
+            notify,
+            urgency,
+        } => launch(request, notify, urgency).await,
+        CliAction::Stop { product_id } => cli_stop(&product_id),
         CliAction::Install {
             product_id,
             game_type,
@@ -701,6 +851,17 @@ async fn execute_cli_action(action: CliAction) -> Result<(), String> {
         CliAction::Logs { lines } => cli_logs(lines),
         CliAction::Notifications { json, unread } => cli_notifications(json, unread).await,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn cli_stop(product_id: &str) -> Result<(), String> {
+    let count = crate::runner::stop_game_by_id(product_id)?;
+    if count == 0 {
+        println!("No running process found for {product_id}");
+    } else {
+        println!("Stopped {count} process(es) for {product_id}");
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1086,6 +1247,7 @@ async fn cli_handle_protocol(uri: &str) -> Result<(), String> {
                 game_type,
             },
             true,
+            NotificationUrgency::Low,
         )
         .await;
     }
@@ -1114,7 +1276,48 @@ async fn cli_handle_protocol(uri: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), String> {
+async fn launch(
+    request: LaunchRequest,
+    notify: bool,
+    urgency: NotificationUrgency,
+) -> Result<(), String> {
+    let locale = CliLocale::detect(&AppPaths::from_xdg());
+    let mut process_started = false;
+    let mut game_title: Option<String> = None;
+    let result = launch_process(
+        &request,
+        notify,
+        urgency,
+        locale,
+        &mut process_started,
+        &mut game_title,
+    )
+    .await;
+    if let Err(error) = &result
+        && notify
+        && !process_started
+    {
+        notify_launch_failure(
+            &request.product_id,
+            game_title.as_deref(),
+            error,
+            urgency,
+            locale,
+        )
+        .await;
+    }
+    result
+}
+
+#[cfg(target_os = "linux")]
+async fn launch_process(
+    request: &LaunchRequest,
+    notify: bool,
+    urgency: NotificationUrgency,
+    locale: CliLocale,
+    process_started: &mut bool,
+    game_title_out: &mut Option<String>,
+) -> Result<(), String> {
     let paths = AppPaths::from_xdg();
     paths.ensure_dirs().map_err(|error| error.to_string())?;
     let client = authenticated_client(&paths).await?;
@@ -1163,6 +1366,11 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
     let effective_prefix = RunnerManager::effective_prefix(&runner_path, &wine_prefix);
 
     let launch = client.launch_game(&request.product_id, &game_type).await?;
+    let game_title = launch
+        .title
+        .clone()
+        .unwrap_or_else(|| request.product_id.clone());
+    *game_title_out = Some(game_title.clone());
 
     if let Some(token) = &launch.drm_auth_token {
         RunnerManager::write_drm_token(&request.product_id, token, &effective_prefix, is_proton)?;
@@ -1202,7 +1410,9 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         concurrent_prefix_launch,
         config.is_some_and(|game| game.discrete_gpu),
         &performance_options,
+        Some(&request.product_id),
     )?;
+    *process_started = true;
     let pid = child.id();
 
     {
@@ -1213,15 +1423,14 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
         });
     }
 
-    let game_title = launch
-        .title
-        .clone()
-        .unwrap_or_else(|| request.product_id.clone());
-    if notify_on_success {
-        notify_launch_success(&request.product_id, &game_title).await;
-    } else {
-        println!("Launched {game_title} (PID: {pid})");
-    }
+    println!("Launched {game_title} (PID: {pid})");
+    let notification_task = notify.then(|| {
+        let product_id = request.product_id.clone();
+        let title = game_title.clone();
+        tokio::spawn(async move {
+            notify_launch_success(&product_id, &title, urgency, locale).await;
+        })
+    });
 
     #[cfg(target_os = "linux")]
     crate::window_identity::watch_game_windows(
@@ -1244,15 +1453,19 @@ async fn launch(request: LaunchRequest, notify_on_success: bool) -> Result<(), S
 
     let presence_enabled = settings.discord_rich_presence_enabled;
     let presence_product_id = request.product_id.clone();
-    let status = tokio::task::spawn_blocking(move || {
+    let status_result = tokio::task::spawn_blocking(move || {
         let _presence = presence_enabled.then(|| {
             crate::discord_presence::PresenceGuard::start(&presence_product_id, &game_title)
         });
         child.wait()
     })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| format!("Could not wait for game process: {error}"))?;
+    .await;
+    if let Some(handle) = notification_task {
+        let _ = handle.await;
+    }
+    let status = status_result
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Could not wait for game process: {error}"))?;
 
     if status.success() {
         Ok(())
@@ -1301,10 +1514,15 @@ async fn authenticated_client(paths: &AppPaths) -> Result<DmmClient, String> {
         .spawn()
         .map_err(|error| format!("Could not open the sign-in page: {error}"))?;
     log::info!("Bootstrap sign-in required; opened the browser and waiting for the app callback");
-    notify_user(
-        "Sign-in required",
-        "Complete DMM sign-in in your browser to continue launching the game.",
-    );
+    let locale = CliLocale::detect(paths);
+    show_notification(
+        "dmmgp-signin",
+        locale.sign_in_title(),
+        locale.sign_in_body(),
+        None,
+        NotificationUrgency::Normal,
+    )
+    .await;
 
     const AUTH_TIMEOUT: Duration = Duration::from_secs(180);
     let deadline = Instant::now() + AUTH_TIMEOUT;
@@ -1353,69 +1571,99 @@ fn report_error(error: &str) {
     eprintln!("{error}");
 }
 
-fn notify_user(title: &str, message: &str) {
-    #[cfg(target_os = "linux")]
-    if let Err(error) = send_notification(title, message) {
-        eprintln!("Could not show desktop notification: {error}");
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (title, message);
+#[cfg(target_os = "linux")]
+const NOTIFY_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[cfg(target_os = "linux")]
+const NOTIFICATION_PORTAL_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[cfg(target_os = "linux")]
+fn launch_icon_path(product_id: &str) -> Option<PathBuf> {
+    let icon_path = crate::desktop_entry::game_icon_path(product_id);
+    icon_path.is_file().then_some(icon_path)
 }
 
 #[cfg(target_os = "linux")]
-async fn notify_launch_success(product_id: &str, game_title: &str) {
+async fn notify_launch_success(
+    product_id: &str,
+    game_title: &str,
+    urgency: NotificationUrgency,
+    locale: CliLocale,
+) {
     let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
-    let notification_title = game_title;
-    let notification_body = "Game launched";
-    let icon_path = crate::desktop_entry::game_icon_path(product_id);
-    let icon = icon_path
-        .is_file()
-        .then(|| icon_path.to_string_lossy().to_string());
-    let title = notification_title.to_string();
-    let body = notification_body.to_string();
+    let icon = launch_icon_path(product_id);
+    show_notification(
+        &notification_id,
+        game_title,
+        locale.launched(),
+        icon.as_deref(),
+        urgency,
+    )
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+async fn notify_launch_failure(
+    product_id: &str,
+    game_title: Option<&str>,
+    error: &str,
+    urgency: NotificationUrgency,
+    locale: CliLocale,
+) {
+    let notification_id = format!("dmmgp-launch-{:x}", Md5::digest(product_id.as_bytes()));
+    let (title, body) = match game_title {
+        Some(title) => (title.to_string(), locale.launch_failed_body(error)),
+        None => (locale.launch_failed_title().to_string(), error.to_string()),
+    };
+    let icon = launch_icon_path(product_id);
+    show_notification(&notification_id, &title, &body, icon.as_deref(), urgency).await;
+}
+
+/// Show one desktop notification: `notify-send` first, then the portal fallback.
+#[cfg(target_os = "linux")]
+async fn show_notification(
+    notification_id: &str,
+    title: &str,
+    body: &str,
+    icon_path: Option<&Path>,
+    urgency: NotificationUrgency,
+) {
+    let title_for_send = title.to_string();
+    let body_for_send = body.to_string();
+    let icon_for_send = icon_path.map(|path| path.to_string_lossy().to_string());
+    let urgency_arg = urgency.as_notify_send_arg();
     match tokio::task::spawn_blocking(move || {
-        send_notification_with_icon(&title, &body, icon.as_deref())
+        send_notification_with_program_and_icon(
+            "notify-send",
+            &title_for_send,
+            &body_for_send,
+            icon_for_send.as_deref(),
+            urgency_arg,
+        )
     })
     .await
     {
         Ok(Ok(())) => return,
-        Ok(Err(error)) => log::warn!("notify-send launch notification failed: {error}"),
-        Err(error) => log::warn!("notify-send launch notification task failed: {error}"),
+        Ok(Err(error)) => log::warn!("notify-send notification failed: {error}"),
+        Err(error) => log::warn!("notify-send notification task failed: {error}"),
     }
 
     match tokio::time::timeout(
-        Duration::from_secs(2),
-        crate::portal::notify(&notification_id, notification_title, notification_body),
+        NOTIFICATION_PORTAL_TIMEOUT,
+        crate::portal::notify_with_icon(
+            notification_id,
+            title,
+            body,
+            icon_path,
+            Some(urgency.portal_priority()),
+        ),
     )
     .await
     {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => log::warn!("Portal launch notification fallback failed: {error}"),
-        Err(_) => log::warn!("Portal launch notification fallback timed out"),
+        Ok(Err(error)) => log::warn!("Portal notification fallback failed: {error}"),
+        Err(_) => log::warn!("Portal notification fallback timed out"),
     }
-}
-
-#[cfg(target_os = "linux")]
-fn send_notification(title: &str, message: &str) -> Result<(), String> {
-    send_notification_with_program("notify-send", title, message)
-}
-
-#[cfg(target_os = "linux")]
-fn send_notification_with_icon(
-    title: &str,
-    message: &str,
-    icon: Option<&str>,
-) -> Result<(), String> {
-    send_notification_with_program_and_icon("notify-send", title, message, icon)
-}
-
-#[cfg(target_os = "linux")]
-fn send_notification_with_program(
-    program: impl AsRef<std::ffi::OsStr>,
-    title: &str,
-    message: &str,
-) -> Result<(), String> {
-    send_notification_with_program_and_icon(program, title, message, None)
 }
 
 #[cfg(target_os = "linux")]
@@ -1424,27 +1672,45 @@ fn send_notification_with_program_and_icon(
     title: &str,
     message: &str,
     icon: Option<&str>,
+    urgency: &str,
 ) -> Result<(), String> {
     let icon = icon.unwrap_or("dmmgp-native");
     let icon_arg = format!("--icon={icon}");
-    let status = Command::new(program)
+    let urgency_arg = format!("--urgency={urgency}");
+    let mut child = Command::new(program)
         .args([
             "--app-name=DMM Game Player",
             &icon_arg,
             "--hint=string:desktop-entry:dmmgp-native",
-            "--urgency=low",
+            &urgency_arg,
             title,
             message,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|error| error.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("notify-send exited with status {status}"))
+    let deadline = Instant::now() + NOTIFY_SEND_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("notify-send exited with status {status}"))
+                };
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("notify-send timed out".to_string());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
     }
 }
 
@@ -1464,7 +1730,8 @@ mod tests {
                     product_id: "my_game-1".to_string(),
                     game_type: None,
                 },
-                notify_on_success: false,
+                notify: false,
+                urgency: NotificationUrgency::Low,
             }
         );
         assert!(
@@ -1487,7 +1754,8 @@ mod tests {
         assert!(matches!(
             action,
             CliAction::Launch {
-                notify_on_success: true,
+                notify: true,
+                urgency: NotificationUrgency::Low,
                 ..
             }
         ));
@@ -1500,6 +1768,45 @@ mod tests {
             ])
             .unwrap()
             .is_err()
+        );
+    }
+
+    #[test]
+    fn launch_subcommand_accepts_urgency_and_rejects_bad_values() {
+        let action = parse_cli_action(&[
+            "launch".into(),
+            "my_game-1".into(),
+            "--notify".into(),
+            "--urgency".into(),
+            "critical".into(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            action,
+            CliAction::Launch {
+                request: LaunchRequest {
+                    product_id: "my_game-1".to_string(),
+                    game_type: None,
+                },
+                notify: true,
+                urgency: NotificationUrgency::Critical,
+            }
+        );
+        assert!(
+            parse_cli_action(&[
+                "launch".into(),
+                "my_game-1".into(),
+                "--urgency".into(),
+                "urgent".into()
+            ])
+            .unwrap()
+            .is_err()
+        );
+        assert!(
+            parse_cli_action(&["launch".into(), "my_game-1".into(), "--urgency".into()])
+                .unwrap()
+                .is_err()
         );
     }
 
@@ -1525,10 +1832,12 @@ mod tests {
         .unwrap();
         fs::set_permissions(&mock_notify_send, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let result = send_notification_with_program(
+        let result = send_notification_with_program_and_icon(
             PathBuf::from(&mock_notify_send),
             "Test title",
             "Message with spaces",
+            None,
+            "low",
         );
         fs::remove_dir_all(directory).unwrap();
         assert!(
@@ -1564,6 +1873,7 @@ mod tests {
             "Game title",
             "Game launched",
             Some("/tmp/Game Icon.png"),
+            "low",
         );
         fs::remove_dir_all(directory).unwrap();
         assert!(
@@ -1591,10 +1901,20 @@ mod tests {
                     product_id: "umamusume".to_string(),
                     game_type: Some("GCL".to_string()),
                 },
-                notify_on_success: true,
+                notify: true,
+                urgency: NotificationUrgency::Low,
             }
         );
         assert!(parse_cli_action(&["--hidden".into()]).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn cli_locale_maps_language_codes() {
+        assert_eq!(CliLocale::from_code("ja_JP.UTF-8"), Some(CliLocale::Ja));
+        assert_eq!(CliLocale::from_code("zh-CN"), Some(CliLocale::Zh));
+        assert_eq!(CliLocale::from_code("en_US.UTF-8"), Some(CliLocale::En));
+        assert_eq!(CliLocale::from_code("C"), None);
     }
 
     #[test]

@@ -21,10 +21,11 @@ use std::time::Duration;
 
 use crate::api_error::local_error;
 
+use ashpd::desktop::Icon;
 use ashpd::desktop::file_chooser::{FileFilter, OpenFileRequest, SelectedFiles};
 use ashpd::desktop::game_mode::GameMode;
 use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
-use ashpd::desktop::notification::{Notification, NotificationProxy};
+use ashpd::desktop::notification::{Notification, NotificationProxy, Priority};
 use ashpd::desktop::open_uri::OpenURIProxy;
 
 /// `file://` URI → filesystem path. Non-`file` URIs (e.g. `smb://`) are rejected
@@ -348,19 +349,58 @@ pub async fn game_mode_portal_available() -> bool {
     )
 }
 
+/// Priority for a portal notification, matching freedesktop urgency levels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationPriority {
+    Low,
+    Normal,
+    Urgent,
+}
+
+impl NotificationPriority {
+    fn into_portal(self) -> Priority {
+        match self {
+            Self::Low => Priority::Low,
+            Self::Normal => Priority::Normal,
+            Self::Urgent => Priority::Urgent,
+        }
+    }
+}
+
 /// Post a desktop notification through `org.freedesktop.portal.Notification`.
 ///
 /// `id` identifies the notification so a later call replaces it (e.g. a running
 /// download) and [`withdraw_notification`] can retract it.
 pub async fn notify(id: &str, title: &str, body: &str) -> Result<(), String> {
+    notify_with_icon(id, title, body, None, None).await
+}
+
+/// Post a portal notification with an optional icon file and priority.
+pub async fn notify_with_icon(
+    id: &str,
+    title: &str,
+    body: &str,
+    icon_path: Option<&Path>,
+    priority: Option<NotificationPriority>,
+) -> Result<(), String> {
     let proxy = NotificationProxy::new().await.map_err(|e| {
         local_error(
             "could_not_connect_to_the_notification_portal",
             &[("detail", e.to_string())],
         )
     })?;
+    let mut notification = Notification::new(title).body(body);
+    if let Some(path) = icon_path
+        && let Ok(url) = reqwest::Url::from_file_path(path)
+        && let Ok(uri) = url.as_str().parse::<ashpd::Uri>()
+    {
+        notification = notification.icon(Some(Icon::Uri(uri)));
+    }
+    if let Some(priority) = priority {
+        notification = notification.priority(Some(priority.into_portal()));
+    }
     proxy
-        .add_notification(id, Notification::new(title).body(body))
+        .add_notification(id, notification)
         .await
         .map_err(|e| e.to_string())
 }
