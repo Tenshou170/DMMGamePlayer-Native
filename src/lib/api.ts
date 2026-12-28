@@ -401,6 +401,7 @@ export const api = {
     invoke<import("./types").DiagnosticsReport>("get_diagnostics", { productId }),
   openLogFolder: () => invoke<void>("open_log_folder"),
   readLogTail: (lines?: number) => invoke<string>("read_log_tail", { lines: lines ?? null }),
+  clearLogs: () => invoke<void>("clear_logs"),
   loadUiState: () => invoke<Record<string, unknown>>("load_ui_state"),
   saveUiState: (uiState: Record<string, unknown>) => invoke<void>("save_ui_state", { uiState }),
   exportSettingsBundle: (title: string, acceptLabel: string) =>
@@ -423,4 +424,21 @@ export const api = {
     invoke<void>("open_browser_game_window", { url, title, productId }),
   setTrayMenu: (labels: TrayMenuLabels) => invoke<void>("set_tray_menu", { labels }),
   setPortalLabels: (labels: PortalLabels) => invoke<void>("set_portal_labels", { labels }),
+  listProtonSources: () => invoke<import("./types").ProtonSourceInfo[]>("list_proton_sources"),
+  listProtonReleases: (
+    source: import("./types").ProtonSourceId,
+    channel?: import("./types").ProtonReleaseChannel
+  ) => invoke<import("./types").ProtonRelease[]>("list_proton_releases", { source, channel }),
+  installProtonRelease: (release: import("./types").ProtonRelease) =>
+    invoke<string>("install_proton_release", { release }),
+  removeProtonRelease: (source: import("./types").ProtonSourceId, version: string) =>
+    invoke<void>("remove_proton_release", { source, version }),
+  listSavedataBackups: (productId: string) =>
+    invoke<import("./types").SavedataBackupInfo[]>("list_savedata_backups", { productId }),
+  restorePrefixSavedata: (productId: string, filename: string) =>
+    invoke<void>("restore_prefix_savedata", { productId, filename }),
+  runFileInPrefix: (productId: string, filePath: string) =>
+    invoke<number>("run_file_in_prefix", { productId, filePath }),
+  exportSteamShortcut: (productId: string, title: string) =>
+    invoke<string[]>("export_steam_shortcut", { productId, title }),
 };

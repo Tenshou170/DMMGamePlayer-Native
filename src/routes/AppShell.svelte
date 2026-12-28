@@ -324,6 +324,15 @@
    * suspend-inhibit reason) are native: rebuild their copy whenever the language changes.
    */
   $effect(() => {
+    const recentGames = games
+      .filter((game) => (gameConfigMap[game.product_id]?.last_played_at ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          (gameConfigMap[b.product_id]?.last_played_at ?? 0) -
+          (gameConfigMap[a.product_id]?.last_played_at ?? 0)
+      )
+      .slice(0, 5)
+      .map((game) => ({ product_id: game.product_id, title: game.title }));
     void api
       .setTrayMenu({
         show: windowVisible ? t("hide_window") : t("show_window"),
@@ -331,6 +340,7 @@
         store: t("store"),
         settings: t("settings_2"),
         quit: t("quit"),
+        recent_games: recentGames,
       })
       .catch(() => {
         /* browser-only preview has no tray */
@@ -393,7 +403,7 @@
       }
     }
     uiStateLoaded = true;
-    if (migrated) scheduleUiStateSave();
+    if (migrated || stored.language !== locale()) scheduleUiStateSave();
   }
 
   function recordRecentlyCheckedGame(item: HomeGameItem) {
@@ -676,6 +686,10 @@
       gamescope_height: 0,
       gamescope_fps: 0,
       gamescope_fullscreen: false,
+      fps_limit: 0,
+      hdr: false,
+      wayland: false,
+      wow64: false,
     },
     discord_rich_presence_enabled: false,
     use_umu: true,
@@ -1405,6 +1419,14 @@
 
       // Tray navigation: Rust already showed the window, this only picks the view.
       await listen<string>("tray-action", (event) => {
+        if (event.payload.startsWith("launch:")) {
+          const productId = event.payload.slice("launch:".length);
+          const target = games.find((game) => game.product_id === productId);
+          if (target) {
+            void launchProduct(target.product_id, target.game_type);
+          }
+          return;
+        }
         switch (event.payload) {
           case "mygames":
             selectTab("mygames");
@@ -1677,6 +1699,12 @@
   $effect(() => {
     void heroVolume;
     void heroMuted;
+    scheduleUiStateSave();
+  });
+
+  /** Save the active UI language so CLI-only launches match the app language. */
+  $effect(() => {
+    void locale();
     scheduleUiStateSave();
   });
 
@@ -2118,6 +2146,7 @@
       const snapshot = {
         recently_checked: recentSnapshot,
         hero_audio: { volume: heroVolume, muted: heroMuted },
+        language: locale(),
       };
       uiStateWriteQueue = uiStateWriteQueue.then(async () => {
         try {
@@ -5032,7 +5061,7 @@
         showSettingsModal = false;
         showOnboarding = true;
       }}
-      {runners}
+      bind:runners
       {umuStatus}
       {d3dStatus}
       {winetricksStatus}

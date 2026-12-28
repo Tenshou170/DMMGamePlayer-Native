@@ -20,6 +20,7 @@
   import Icon from "./Icon.svelte";
   import LaunchPerformanceOptions from "./LaunchPerformanceOptions.svelte";
   import PrefixTools from "./PrefixTools.svelte";
+  import ProtonManager from "./ProtonManager.svelte";
   import ThemedSelect from "./ThemedSelect.svelte";
 
   function notificationGenreLabel(item: NotificationConfigItem): string {
@@ -33,7 +34,7 @@
     onClose,
     onSave,
     onOpenOnboarding,
-    runners,
+    runners = $bindable(),
     umuStatus,
     d3dStatus,
     winetricksStatus,
@@ -139,6 +140,7 @@
 
   let newGlobalEnvKey = $state("");
   let newGlobalEnvVal = $state("");
+  let showProtonManager = $state(false);
 
   function addGlobalEnvVar() {
     const key = newGlobalEnvKey.trim();
@@ -163,6 +165,17 @@
   let logError = $state<string | null>(null);
   let logLoaded = $state(false);
   let logFolderError = $state<string | null>(null);
+  let logLevelFilter = $state<"ALL" | "ERROR" | "WARN" | "INFO" | "DEBUG">("ALL");
+  let logCopied = $state(false);
+  let logClearing = $state(false);
+
+  const filteredLogText = $derived.by(() => {
+    if (logLevelFilter === "ALL" || !logText) return logText;
+    return logText
+      .split("\n")
+      .filter((line) => line.includes(` ${logLevelFilter}`))
+      .join("\n");
+  });
 
   async function loadLog() {
     logLoading = true;
@@ -174,6 +187,33 @@
       logError = formatApiError(error);
     } finally {
       logLoading = false;
+    }
+  }
+
+  async function copyLog() {
+    const content = filteredLogText;
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      logCopied = true;
+      setTimeout(() => {
+        logCopied = false;
+      }, 1500);
+    } catch (error) {
+      logError = formatApiError(error);
+    }
+  }
+
+  async function clearLogFiles() {
+    logClearing = true;
+    logError = null;
+    try {
+      await api.clearLogs();
+      logText = "";
+    } catch (error) {
+      logError = formatApiError(error);
+    } finally {
+      logClearing = false;
     }
   }
 
@@ -510,6 +550,12 @@
                 <span class="diagnostics-value">{diagnostics.umu_version ?? t("not_used")}</span>
               </div>
               <div class="diagnostics-row">
+                <span class="form-lbl">WoW64</span>
+                <span class="diagnostics-value">
+                  {diagnostics.wow64_supported ? t("wow64_supported") : t("wow64_not_supported")}
+                </span>
+              </div>
+              <div class="diagnostics-row">
                 <span class="form-lbl">{t("session_type")}</span>
                 <span class="diagnostics-value">
                   {diagnostics.linux.session_type === "Unknown"
@@ -616,9 +662,35 @@
             <Button variant="flat" onclick={() => void loadLog()} disabled={logLoading}>
               {t("refresh")}
             </Button>
+            <Button
+              variant="flat"
+              onclick={() => void copyLog()}
+              disabled={!filteredLogText.trim()}
+            >
+              {logCopied ? t("log_copied") : t("copy_log")}
+            </Button>
+            <Button
+              variant="danger"
+              onclick={() => void clearLogFiles()}
+              disabled={logClearing || logLoading}
+            >
+              {t("clear_logs")}
+            </Button>
             <Button variant="flat" onclick={() => void openLogFolder()}>
               <Icon name="folder" size={14} /> {t("open_log_folder")}
             </Button>
+            <ThemedSelect
+              id="log-level-filter"
+              class="settings-select"
+              options={[
+                { value: "ALL", label: t("log_level_all") },
+                { value: "ERROR", label: "ERROR" },
+                { value: "WARN", label: "WARN" },
+                { value: "INFO", label: "INFO" },
+                { value: "DEBUG", label: "DEBUG" },
+              ]}
+              bind:value={logLevelFilter}
+            />
           </div>
           <p class="form-hint">{t("log_retention_hint")}</p>
           {#if logFolderError}
@@ -630,10 +702,10 @@
             </p>
           {:else if logLoading}
             <p class="form-hint">{t("loading")}</p>
-          {:else if logText.trim() === ""}
+          {:else if filteredLogText.trim() === ""}
             <p class="form-hint">{t("no_log_entries")}</p>
           {:else}
-            <pre class="log-viewer">{logText}</pre>
+            <pre class="log-viewer">{filteredLogText}</pre>
           {/if}
         </section>
       {/if}
@@ -801,6 +873,11 @@
               bind:value={settings.selected_runner_path}
             />
             <p class="form-hint">{settings.selected_runner_path}</p>
+            <div class="winetricks-buttons-row">
+              <Button variant="secondary" onclick={() => (showProtonManager = true)}>
+                {t("proton_manager")}
+              </Button>
+            </div>
           </div>
 
           <label class="settings-check">
@@ -886,6 +963,17 @@
             <span class="form-lbl">{t("performance_options")}</span>
             <LaunchPerformanceOptions
               options={settings.performance_options}
+              availability={diagnostics
+                ? {
+                    gamemode: diagnostics.linux.gamemode_available,
+                    mangohud: diagnostics.linux.mangohud_available,
+                    gamescope: diagnostics.linux.gamescope_available,
+                    wayland: diagnostics.linux.wayland_display_configured,
+                    wow64:
+                      runners.find((r) => r.path === settings.selected_runner_path)
+                        ?.wow64_supported ?? diagnostics.wow64_supported,
+                  }
+                : undefined}
               onChange={(options) => (settings.performance_options = options)}
               labels={{
                 gamemode: t("use_gamemode"),
@@ -895,6 +983,11 @@
                 gamescopeHeight: t("gamescope_height"),
                 gamescopeFps: t("gamescope_fps_limit"),
                 gamescopeFullscreen: t("gamescope_fullscreen"),
+                fpsLimit: t("fps_limit"),
+                hdr: t("enable_hdr"),
+                wayland: t("enable_wayland"),
+                wow64: t("enable_wow64"),
+                notInstalled: t("tool_not_installed"),
               }}
             />
           </div>
@@ -993,6 +1086,16 @@
     </div>
   </div>
 </div>
+
+{#if showProtonManager}
+  <ProtonManager
+    {runners}
+    onRunnersChanged={async () => {
+      runners = await api.scanRunners();
+    }}
+    onClose={() => (showProtonManager = false)}
+  />
+{/if}
 
 <style>
   .settings-tabs {

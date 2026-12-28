@@ -15,8 +15,10 @@ mod linux_diagnostics;
 mod logging;
 mod paths;
 mod portal;
+mod proton_catalog;
 mod runner;
 mod runner_commands;
+mod steam_shortcut;
 mod storage;
 mod umu;
 mod uri_scheme;
@@ -463,6 +465,7 @@ struct DiagnosticsReport {
     runner: String,
     prefix: String,
     proton_managed: bool,
+    wow64_supported: bool,
     dxvk: bool,
     vkd3d: bool,
     umu_version: Option<String>,
@@ -964,12 +967,20 @@ static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 /// The defaults are Japanese, matching the catalog's source keys, and are only visible for the
 /// moment between tray creation and the first sync.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TrayRecentGame {
+    product_id: String,
+    title: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct TrayMenuLabels {
     show: String,
     mygames: String,
     store: String,
     settings: String,
     quit: String,
+    #[serde(default)]
+    recent_games: Vec<TrayRecentGame>,
 }
 
 impl Default for TrayMenuLabels {
@@ -980,12 +991,13 @@ impl Default for TrayMenuLabels {
             store: "ストア".to_string(),
             settings: "設定".to_string(),
             quit: "終了".to_string(),
+            recent_games: Vec::new(),
         }
     }
 }
 
-/// 「ウィンドウを表示」 / マイゲーム / ストア / 設定 / 終了. The three navigation entries are
-/// handled by the frontend (`tray-action`), so the menu never duplicates view state.
+/// 「ウィンドウを表示」 / マイゲーム / ストア / 設定 / [最近のゲーム] / 終了.
+/// Navigation and game-launch entries are handled by the frontend (`tray-action`).
 fn build_tray_menu(app: &AppHandle, labels: &TrayMenuLabels) -> tauri::Result<Menu<tauri::Wry>> {
     let show = MenuItem::with_id(app, "show", labels.show.as_str(), true, None::<&str>)?;
     let mygames = MenuItem::with_id(app, "mygames", labels.mygames.as_str(), true, None::<&str>)?;
@@ -997,12 +1009,24 @@ fn build_tray_menu(app: &AppHandle, labels: &TrayMenuLabels) -> tauri::Result<Me
         true,
         None::<&str>,
     )?;
-    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &mygames, &store, &settings])?;
+    if !labels.recent_games.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        for game in labels.recent_games.iter().take(5) {
+            let item = MenuItem::with_id(
+                app,
+                format!("launch:{}", game.product_id),
+                game.title.as_str(),
+                true,
+                None::<&str>,
+            )?;
+            menu.append(&item)?;
+        }
+    }
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     let quit = MenuItem::with_id(app, "quit", labels.quit.as_str(), true, None::<&str>)?;
-    Menu::with_items(
-        app,
-        &[&show, &mygames, &store, &settings, &separator, &quit],
-    )
+    menu.append(&quit)?;
+    Ok(menu)
 }
 
 /// Native chrome the desktop draws rather than the webview: the folder picker's title and
@@ -1030,6 +1054,41 @@ impl Default for PortalLabels {
 async fn set_portal_labels(labels: PortalLabels, state: State<'_, AppState>) -> Result<(), String> {
     *state.portal_labels.lock().await = labels;
     Ok(())
+}
+
+/// List known online Proton release sources (borrowed from LeyLine).
+#[tauri::command]
+fn list_proton_sources() -> Vec<proton_catalog::ProtonSourceInfo> {
+    proton_catalog::known_sources()
+}
+
+/// Fetch releases for an online Proton source and channel.
+#[tauri::command]
+async fn list_proton_releases(
+    source: proton_catalog::ProtonSourceId,
+    channel: Option<proton_catalog::ProtonReleaseChannel>,
+) -> Result<Vec<proton_catalog::ProtonRelease>, String> {
+    proton_catalog::list_releases(source, channel.unwrap_or_default()).await
+}
+
+/// Download and extract an online Proton release into `<data>/runners/`.
+#[tauri::command]
+async fn install_proton_release(
+    release: proton_catalog::ProtonRelease,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let path = proton_catalog::install_release(&release, &state.paths.runners_root()).await?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Remove a locally managed Proton release from `<data>/runners/`.
+#[tauri::command]
+fn remove_proton_release(
+    source: proton_catalog::ProtonSourceId,
+    version: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    proton_catalog::remove_installed_release(source, &version, &state.paths.runners_root())
 }
 
 /// Replace the tray menu with the labels for the active locale.
@@ -1510,6 +1569,14 @@ pub fn run() {
             show_desktop_notification,
             withdraw_desktop_notification,
             set_tray_menu,
+            list_proton_sources,
+            list_proton_releases,
+            install_proton_release,
+            remove_proton_release,
+            runner_commands::list_savedata_backups,
+            runner_commands::restore_prefix_savedata,
+            runner_commands::run_file_in_prefix,
+            runner_commands::export_steam_shortcut,
             set_portal_labels,
             config_commands::take_config_warnings,
             config_commands::load_ui_cache,
@@ -1521,6 +1588,7 @@ pub fn run() {
             config_commands::open_data_folder,
             config_commands::open_log_folder,
             config_commands::read_log_tail,
+            config_commands::clear_logs,
             config_commands::load_ui_state,
             config_commands::save_ui_state,
             config_commands::export_settings_bundle,

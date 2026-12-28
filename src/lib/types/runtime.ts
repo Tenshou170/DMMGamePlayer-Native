@@ -3,6 +3,42 @@ export interface RunnerInfo {
   runner_type: string;
   path: string;
   is_proton: boolean;
+  wow64_supported: boolean;
+}
+
+export type ProtonSourceId =
+  | "proton-ge"
+  | "dw-proton"
+  | "proton-cachyos"
+  | "proton-cachyos-v3"
+  | "proton-wineland"
+  | "proton-wineland-v3"
+  | "proton-wineland-wow64";
+
+export type ProtonReleaseChannel = "stable" | "preview";
+
+export interface ProtonSourceInfo {
+  id: ProtonSourceId;
+  display_name: string;
+  supports_preview_channel: boolean;
+}
+
+export interface ProtonRelease {
+  source: ProtonSourceId;
+  version: string;
+  asset_url: string;
+  asset_name: string;
+  sha256: string | null;
+  published_at: string | null;
+  body: string | null;
+  html_url: string | null;
+}
+
+export interface SavedataBackupInfo {
+  filename: string;
+  path: string;
+  size_bytes: number;
+  created_at: number;
 }
 
 /** Result of asking the installed `umu-run` for its version. */
@@ -47,6 +83,11 @@ export interface LinuxRuntimeDiagnostics {
   vulkan: "available" | "unavailable" | "tool_missing" | "timed_out" | "probe_failed";
   notification_portal: boolean;
   game_mode_portal: boolean;
+  gamemode_available: boolean;
+  mangohud_available: boolean;
+  gamescope_available: boolean;
+  winetricks_available: boolean;
+  loader_32bit_available: boolean;
 }
 
 /** Runtime facts for the 診断 section. Never carries the session token. */
@@ -55,6 +96,7 @@ export interface DiagnosticsReport {
   runner: string;
   prefix: string;
   proton_managed: boolean;
+  wow64_supported: boolean;
   dxvk: boolean;
   vkd3d: boolean;
   umu_version: string | null;
@@ -77,12 +119,18 @@ export interface PortalLabels {
   download_reason: string;
 }
 
+export interface TrayRecentGame {
+  product_id: string;
+  title: string;
+}
+
 export interface TrayMenuLabels {
   show: string;
   mygames: string;
   store: string;
   settings: string;
   quit: string;
+  recent_games?: TrayRecentGame[];
 }
 
 export interface PerformanceOptions {
@@ -93,6 +141,10 @@ export interface PerformanceOptions {
   gamescope_height: number;
   gamescope_fps: number;
   gamescope_fullscreen: boolean;
+  fps_limit: number;
+  hdr: boolean;
+  wayland: boolean;
+  wow64: boolean;
 }
 
 export interface RunnerSettings {
