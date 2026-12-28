@@ -1,11 +1,6 @@
 <script lang="ts">
   import Button from "./Button.svelte";
 
-  const WRAPPER_PRESETS: [string, string][] = [
-    ["mangohud", "MangoHud"],
-    ["gamescope -W 1920 -H 1080 -f --", "Gamescope (1080p)"],
-  ];
-
   let {
     wrapper,
     extraEnv,
@@ -47,33 +42,11 @@
   function isPresetActive(vars: Record<string, string>): boolean {
     return Object.entries(vars).every(([k, v]) => extraEnv[k] === v);
   }
-
-  function toggleWrapperToken(token: string) {
-    const current = wrapper.trim();
-    const base = current.replace(/%command%/g, "").trim();
-    const has = base.includes(token);
-    const nextBase = has
-      ? base.replace(token, "").replace(/\s{2,}/g, " ").trim()
-      : [base, token].filter(Boolean).join(" ").trim();
-    onChangeWrapper(nextBase ? `${nextBase} %command%` : "");
-  }
 </script>
 
 <div class="env-presets-block">
   <div class="settings-form-row">
     <label for={wrapperId} class="form-lbl">{wrapperLabel}</label>
-    <div class="preset-row">
-      {#each WRAPPER_PRESETS as [token, label] (token)}
-        <Button
-          variant="flat"
-          size="sm"
-          aria-pressed={wrapper.includes(token)}
-          onclick={() => toggleWrapperToken(token)}
-        >
-          {label}
-        </Button>
-      {/each}
-    </div>
     <input
       id={wrapperId}
       type="text"

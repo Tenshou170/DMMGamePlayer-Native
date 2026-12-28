@@ -90,24 +90,6 @@
       >
         DirectX 9 (d3dx9)
       </Button>
-      {#if !d3dStatus?.proton_managed}
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={busy}
-          onclick={() => onInstallVerb("dxvk")}
-        >
-          DXVK (DirectX 9-11)
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={busy}
-          onclick={() => onInstallVerb("vkd3d")}
-        >
-          VKD3D-Proton (DirectX 12)
-        </Button>
-      {/if}
       <Button
         variant="secondary"
         size="sm"

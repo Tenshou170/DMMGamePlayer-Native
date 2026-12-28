@@ -23,6 +23,7 @@ pub struct RunnerInfo {
     pub runner_type: String, // "system_wine", "proton_ge", "steam_proton", "custom"
     pub path: String,
     pub is_proton: bool,
+    pub wow64_supported: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -35,6 +36,10 @@ pub struct PerformanceOptions {
     pub gamescope_height: u32,
     pub gamescope_fps: u32,
     pub gamescope_fullscreen: bool,
+    pub fps_limit: u32,
+    pub hdr: bool,
+    pub wayland: bool,
+    pub wow64: bool,
 }
 
 impl PerformanceOptions {
@@ -47,6 +52,9 @@ impl PerformanceOptions {
         }
         if self.gamescope_fps != 0 && !(15..=1000).contains(&self.gamescope_fps) {
             return Err("Gamescope FPS must be 0 or between 15 and 1000".into());
+        }
+        if self.fps_limit != 0 && !(15..=1000).contains(&self.fps_limit) {
+            return Err("FPS limit must be 0 or between 15 and 1000".into());
         }
         Ok(())
     }
@@ -985,8 +993,12 @@ impl RunnerManager {
         let mut list = Vec::new();
         let mut seen_paths: HashSet<PathBuf> = HashSet::new();
 
-        // Scan Proton installations in each Steam root and compatibilitytools.d directory.
-        for c_dir in runner_search_dirs(steam_roots, system_roots) {
+        // Scan local `<data>/runners/` source directories first, then Steam and system roots.
+        let mut search_dirs = crate::proton_catalog::local_proton_scan_dirs(
+            &crate::paths::AppPaths::from_xdg().runners_root(),
+        );
+        search_dirs.extend(runner_search_dirs(steam_roots, system_roots));
+        for c_dir in search_dirs {
             if !c_dir.exists() {
                 continue;
             }
@@ -1009,6 +1021,7 @@ impl RunnerManager {
                                 runner_type: "proton_ge".to_string(),
                                 path: proton_bin.to_string_lossy().to_string(),
                                 is_proton: true,
+                                wow64_supported: detect_wow64_support(&path),
                             });
                         }
                     }
@@ -1016,6 +1029,7 @@ impl RunnerManager {
             }
         }
 
+        list.sort_by(|left, right| left.name.cmp(&right.name));
         list
     }
 
@@ -1221,7 +1235,12 @@ impl RunnerManager {
     fn wine_path(runner_path: &str, is_proton: bool) -> Option<PathBuf> {
         if is_proton {
             let root = Self::proton_root(runner_path);
-            for candidate in [root.join("files/bin/wine"), root.join("dist/bin/wine")] {
+            for candidate in [
+                root.join("files/bin/wine"),
+                root.join("files/bin/wine64"),
+                root.join("dist/bin/wine"),
+                root.join("dist/bin/wine64"),
+            ] {
                 if candidate.is_file() {
                     return Some(candidate);
                 }
@@ -1313,6 +1332,7 @@ impl RunnerManager {
         concurrent_prefix_launch: bool,
         prefer_discrete_gpu: bool,
         performance_options: &PerformanceOptions,
+        game_id: Option<&str>,
     ) -> Result<(std::process::Child, PathBuf), String> {
         let umu = if is_proton && use_umu {
             Self::find_umu_run()
@@ -1417,7 +1437,7 @@ impl RunnerManager {
         process.env("WINEDEBUG", "-all");
 
         let wineserver = Self::wineserver_path(runner_path, is_proton);
-        let mut launch_env = crate::wine_env::sync_environment(wineserver.as_deref(), is_proton);
+        let mut launch_env = crate::wine_env::sync_environment(wineserver.as_deref());
         let cache_root = compat_data.as_deref().unwrap_or(&effective_prefix);
         launch_env.extend(crate::wine_env::shader_cache_environment(cache_root));
         if is_proton {
@@ -1434,14 +1454,23 @@ impl RunnerManager {
             launch_env.push(("UMU_USE_STEAM".to_string(), "0".to_string()));
         }
         launch_env.extend(crate::gpu::environment(prefer_discrete_gpu));
+        let wayland_available = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty());
+        let (perf_env, unset_display) =
+            performance_environment(performance_options, wayland_available);
+        launch_env.extend(perf_env);
         for (key, value) in launch_env {
             process.env(key, value);
         }
-
-        // User overrides win over every generated variable above.
-        for (k, v) in extra_env {
-            process.env(k, v);
+        if unset_display {
+            process.env_remove("DISPLAY");
         }
+        if let Some(id) = game_id.map(str::trim).filter(|id| !id.is_empty()) {
+            process.env("DMMGP_GAME_ID", id);
+        }
+
+        // User overrides win over non-reserved generated variables above.
+        apply_user_extra_env(&mut process, extra_env);
 
         // UMU defaults to `waitforexitandrun`, which waits for the shared prefix's wineserver
         // to exit. When this prefix already has an app-managed game, explicitly select Proton's
@@ -1773,6 +1802,167 @@ fn run_installer(mut cmd: Command) -> Result<(), String> {
     }
 }
 
+/// Detects whether a Proton runner supports WoW64 mode (`PROTON_USE_WOW64=1` or pure WoW64
+/// layout without 32-bit Unix ELF binaries).
+pub fn detect_wow64_support(proton_root: &Path) -> bool {
+    let script = proton_root.join("proton");
+    if let Ok(content) = fs::read_to_string(&script)
+        && content.contains("PROTON_USE_WOW64")
+    {
+        return true;
+    }
+    for sub in ["files", "dist"] {
+        let dist = proton_root.join(sub);
+        if !dist.is_dir() {
+            continue;
+        }
+        let has_wine64_only = dist.join("bin/wine64").is_file() && !dist.join("bin/wine").is_file();
+        if has_wine64_only {
+            return true;
+        }
+        let has_i386_windows = dist.join("lib/wine/i386-windows").is_dir()
+            || dist.join("lib64/wine/i386-windows").is_dir();
+        let has_i386_unix =
+            dist.join("lib/wine/i386-unix").is_dir() || dist.join("lib64/wine/i386-unix").is_dir();
+        if has_i386_windows && !has_i386_unix {
+            return true;
+        }
+    }
+    false
+}
+
+/// Environment variables owned by the launcher / Proton / UMU pipeline. User `extra_env`
+/// entries must not silently overwrite them and corrupt prefix or runtime selection.
+fn is_reserved_env_key(key: &str) -> bool {
+    matches!(
+        key,
+        "DMMGP_GAME_ID"
+            | "EXE"
+            | "GAMEID"
+            | "PROTONPATH"
+            | "PROTON_VERB"
+            | "RUNTIMEPATH"
+            | "STORE"
+            | "SteamAppId"
+            | "SteamGameId"
+            | "UMU_ID"
+            | "UMU_NO_RUNTIME"
+            | "WINEPREFIX"
+            | "WINESERVER"
+    ) || key.starts_with("STEAM_COMPAT_")
+}
+
+fn performance_environment(
+    options: &PerformanceOptions,
+    wayland_available: bool,
+) -> (Vec<(String, String)>, bool) {
+    let mut env = Vec::new();
+    let mut unset_display = false;
+    if options.fps_limit > 0 {
+        let fps = options.fps_limit;
+        env.push((
+            "DXVK_CONFIG".to_string(),
+            format!("dxgi.maxFrameRate={fps};d3d9.maxFrameRate={fps}"),
+        ));
+        env.push(("VKD3D_FRAME_RATE".to_string(), fps.to_string()));
+    }
+    let use_wayland = options.wayland && wayland_available;
+    if use_wayland {
+        env.push(("PROTON_ENABLE_WAYLAND".to_string(), "1".to_string()));
+        env.push(("WINE_USE_EGL".to_string(), "1".to_string()));
+        env.push(("WINE_DISABLE_FULLSCREEN_HACK".to_string(), "1".to_string()));
+        env.push(("PROTON_USE_XALIA".to_string(), "0".to_string()));
+        env.push(("PROTON_NO_STEAMINPUT".to_string(), "1".to_string()));
+        unset_display = true;
+    }
+    if options.hdr && (options.gamescope || use_wayland) {
+        env.push(("DXVK_HDR".to_string(), "1".to_string()));
+        env.push(("ENABLE_GAMESCOPE_WSI".to_string(), "1".to_string()));
+    }
+    if options.wow64 {
+        env.push(("PROTON_USE_WOW64".to_string(), "1".to_string()));
+    }
+    (env, unset_display)
+}
+
+/// Finds running processes tagged with `DMMGP_GAME_ID=<product_id>` and stops them cleanly
+/// (`SIGTERM`, then `SIGKILL` for survivors after a short grace period).
+#[cfg(target_os = "linux")]
+pub fn stop_game_by_id(product_id: &str) -> Result<usize, String> {
+    let trimmed = product_id.trim();
+    if trimmed.is_empty() {
+        return Err("Product ID cannot be empty".into());
+    }
+    let needle = format!("DMMGP_GAME_ID={trimmed}");
+    let my_pid = std::process::id();
+    let mut pids: Vec<i32> = Vec::new();
+
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_string_lossy().parse::<i32>().ok() else {
+                continue;
+            };
+            if pid <= 0 || pid as u32 == my_pid {
+                continue;
+            }
+            let Ok(environ) = fs::read(entry.path().join("environ")) else {
+                continue;
+            };
+            if environ
+                .split(|b| *b == 0)
+                .any(|item| item == needle.as_bytes())
+            {
+                pids.push(pid);
+            }
+        }
+    }
+
+    if pids.is_empty() {
+        return Ok(0);
+    }
+
+    for &pid in &pids {
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while std::time::Instant::now() < deadline {
+        if pids
+            .iter()
+            .all(|&pid| !Path::new(&format!("/proc/{pid}")).exists())
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    for &pid in &pids {
+        if Path::new(&format!("/proc/{pid}")).exists() {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+
+    Ok(pids.len())
+}
+
+fn apply_user_extra_env(
+    process: &mut Command,
+    extra_env: &std::collections::HashMap<String, String>,
+) {
+    for (k, v) in extra_env {
+        if is_reserved_env_key(k) {
+            log::warn!("Ignoring reserved environment variable override: {k}");
+            continue;
+        }
+        process.env(k, v);
+    }
+}
+
 #[cfg(test)]
 mod execution_tests {
     use super::*;
@@ -1947,6 +2137,7 @@ mod execution_tests {
             gamescope_height: 1080,
             gamescope_fps: 60,
             gamescope_fullscreen: true,
+            ..PerformanceOptions::default()
         };
         let command = wrap_performance_options(
             argv(&["/usr/bin/umu-run", "/games/game.exe"]),
@@ -2496,5 +2687,91 @@ mod execution_tests {
         drop(last);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reserved_env_keys_cannot_be_overridden_by_user_extra_env() {
+        assert!(is_reserved_env_key("DMMGP_GAME_ID"));
+        assert!(is_reserved_env_key("WINEPREFIX"));
+        assert!(is_reserved_env_key("PROTONPATH"));
+        assert!(is_reserved_env_key("GAMEID"));
+        assert!(is_reserved_env_key("STEAM_COMPAT_DATA_PATH"));
+        assert!(is_reserved_env_key("STEAM_COMPAT_CLIENT_INSTALL_PATH"));
+        assert!(is_reserved_env_key("UMU_ID"));
+        assert!(is_reserved_env_key("PROTON_VERB"));
+        assert!(!is_reserved_env_key("PROTON_ENABLE_WAYLAND"));
+        assert!(!is_reserved_env_key("MANGOHUD_CONFIG"));
+        assert!(!is_reserved_env_key("LC_ALL"));
+    }
+
+    #[test]
+    fn performance_environment_applies_fps_wayland_and_hdr() {
+        let options = PerformanceOptions {
+            fps_limit: 60,
+            hdr: true,
+            wayland: true,
+            wow64: true,
+            ..PerformanceOptions::default()
+        };
+        let (env_list, unset_display) = performance_environment(&options, true);
+        let env: HashMap<_, _> = env_list.into_iter().collect();
+        assert!(unset_display);
+        assert_eq!(
+            env.get("DXVK_CONFIG").map(String::as_str),
+            Some("dxgi.maxFrameRate=60;d3d9.maxFrameRate=60")
+        );
+        assert_eq!(env.get("VKD3D_FRAME_RATE").map(String::as_str), Some("60"));
+        assert_eq!(
+            env.get("PROTON_ENABLE_WAYLAND").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(env.get("DXVK_HDR").map(String::as_str), Some("1"));
+        assert_eq!(
+            env.get("ENABLE_GAMESCOPE_WSI").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(env.get("PROTON_USE_WOW64").map(String::as_str), Some("1"));
+
+        let (no_wayland_env, unset_no_wayland) = performance_environment(&options, false);
+        assert!(!unset_no_wayland);
+        let no_wayland_map: HashMap<_, _> = no_wayland_env.into_iter().collect();
+        assert!(!no_wayland_map.contains_key("PROTON_ENABLE_WAYLAND"));
+        assert!(!no_wayland_map.contains_key("DXVK_HDR"));
+    }
+
+    #[test]
+    fn detect_wow64_support_recognises_script_and_layouts() {
+        let root = test_temp_dir("wow64-detect");
+
+        // 1. Proton script advertises PROTON_USE_WOW64
+        let script_proton = root.join("script-proton");
+        fs::create_dir_all(&script_proton).unwrap();
+        fs::write(
+            script_proton.join("proton"),
+            "if env.get('PROTON_USE_WOW64'): pass\n",
+        )
+        .unwrap();
+        assert!(detect_wow64_support(&script_proton));
+
+        // 2. Pure WoW64 layout (i386-windows present, no i386-unix)
+        let pure_wow64 = root.join("pure-wow64");
+        fs::create_dir_all(pure_wow64.join("files/lib/wine/i386-windows")).unwrap();
+        fs::write(pure_wow64.join("proton"), "#!/usr/bin/env python3\n").unwrap();
+        assert!(detect_wow64_support(&pure_wow64));
+
+        // 3. wine64-only layout
+        let wine64_only = root.join("wine64-only");
+        fs::create_dir_all(wine64_only.join("files/bin")).unwrap();
+        fs::write(wine64_only.join("files/bin/wine64"), b"").unwrap();
+        assert!(detect_wow64_support(&wine64_only));
+
+        // 4. Legacy 32-bit Unix ELF layout without script switch
+        let legacy = root.join("legacy-proton");
+        fs::create_dir_all(legacy.join("dist/lib/wine/i386-windows")).unwrap();
+        fs::create_dir_all(legacy.join("dist/lib/wine/i386-unix")).unwrap();
+        fs::write(legacy.join("proton"), "#!/usr/bin/env python3\n").unwrap();
+        assert!(!detect_wow64_support(&legacy));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -55,6 +55,8 @@ fn icd_dirs() -> Vec<PathBuf> {
         PathBuf::from("/etc/vulkan/icd.d"),
         PathBuf::from("/usr/local/share/vulkan/icd.d"),
         PathBuf::from("/run/opengl-driver/share/vulkan/icd.d"),
+        PathBuf::from("/run/opengl-driver-32/share/vulkan/icd.d"),
+        PathBuf::from("/run/current-system/sw/share/vulkan/icd.d"),
     ];
     if let Ok(data_dirs) = std::env::var("XDG_DATA_DIRS") {
         for dir in data_dirs.split(':').filter(|dir| !dir.is_empty()) {

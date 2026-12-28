@@ -1,13 +1,11 @@
-//! Direct3D translation layers (DXVK / VKD3D-Proton) for a Wine prefix.
+//! Direct3D translation layers (DXVK / VKD3D-Proton) for a Proton prefix.
 //!
 //! Proton deploys its bundled DXVK and VKD3D-Proton into the prefix during `proton run` and writes
-//! the DLL overrides itself, so a Proton launch never needs anything here. A system Wine prefix
-//! only gets them when something installs them — the winetricks `dxvk` and `vkd3d` verbs copy the
-//! DLLs and register native overrides under `Software\Wine\DllOverrides`.
+//! the DLL overrides itself, so a Proton launch never installs them manually.
 //!
-//! Detection reads those overrides instead of looking at the DLL files: Wine ships its own
-//! `d3d11.dll` / `dxgi.dll`, so a DLL that merely exists says nothing about which implementation
-//! the prefix loads.
+//! Detection reads those overrides under `Software\Wine\DllOverrides` instead of looking at DLL
+//! files: Wine ships its own `d3d11.dll` / `dxgi.dll`, so a DLL that merely exists says nothing
+//! about which implementation the prefix loads.
 
 use serde::Serialize;
 use std::fs;

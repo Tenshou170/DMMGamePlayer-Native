@@ -4,11 +4,19 @@
   let {
     options,
     disabled = false,
+    availability,
     onChange,
     labels,
   }: {
     options: PerformanceOptions;
     disabled?: boolean;
+    availability?: {
+      gamemode: boolean;
+      mangohud: boolean;
+      gamescope: boolean;
+      wayland: boolean;
+      wow64?: boolean;
+    };
     onChange: (options: PerformanceOptions) => void;
     labels: {
       gamemode: string;
@@ -18,6 +26,11 @@
       gamescopeHeight: string;
       gamescopeFps: string;
       gamescopeFullscreen: string;
+      fpsLimit: string;
+      hdr: string;
+      wayland: string;
+      wow64: string;
+      notInstalled: string;
     };
   } = $props();
 
@@ -29,6 +42,14 @@
     const value = Number((event.currentTarget as HTMLInputElement).value);
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   }
+
+  const gamemodeMissing = $derived(availability ? !availability.gamemode : false);
+  const mangohudMissing = $derived(availability ? !availability.mangohud : false);
+  const gamescopeMissing = $derived(availability ? !availability.gamescope : false);
+  const waylandMissing = $derived(availability ? !availability.wayland : false);
+  const wow64Missing = $derived(
+    availability?.wow64 !== undefined ? !availability.wow64 : false
+  );
 </script>
 
 <div class="performance-options">
@@ -37,28 +58,55 @@
       <input
         type="checkbox"
         checked={options.gamemode}
-        disabled={disabled}
+        disabled={disabled || (gamemodeMissing && !options.gamemode)}
         onchange={(event) => update("gamemode", event.currentTarget.checked)}
       />
-      <span>{labels.gamemode}</span>
+      <span>{labels.gamemode}{#if gamemodeMissing} ({labels.notInstalled}){/if}</span>
     </label>
     <label class="settings-check">
       <input
         type="checkbox"
         checked={options.mangohud}
-        disabled={disabled}
+        disabled={disabled || (mangohudMissing && !options.mangohud)}
         onchange={(event) => update("mangohud", event.currentTarget.checked)}
       />
-      <span>{labels.mangohud}</span>
+      <span>{labels.mangohud}{#if mangohudMissing} ({labels.notInstalled}){/if}</span>
     </label>
     <label class="settings-check">
       <input
         type="checkbox"
         checked={options.gamescope}
-        disabled={disabled}
+        disabled={disabled || (gamescopeMissing && !options.gamescope)}
         onchange={(event) => update("gamescope", event.currentTarget.checked)}
       />
-      <span>{labels.gamescope}</span>
+      <span>{labels.gamescope}{#if gamescopeMissing} ({labels.notInstalled}){/if}</span>
+    </label>
+    <label class="settings-check">
+      <input
+        type="checkbox"
+        checked={options.wayland}
+        disabled={disabled || (waylandMissing && !options.wayland)}
+        onchange={(event) => update("wayland", event.currentTarget.checked)}
+      />
+      <span>{labels.wayland}</span>
+    </label>
+    <label class="settings-check">
+      <input
+        type="checkbox"
+        checked={options.hdr}
+        disabled={disabled || (!options.gamescope && !options.wayland)}
+        onchange={(event) => update("hdr", event.currentTarget.checked)}
+      />
+      <span>{labels.hdr}</span>
+    </label>
+    <label class="settings-check">
+      <input
+        type="checkbox"
+        checked={options.wow64}
+        disabled={disabled || (wow64Missing && !options.wow64)}
+        onchange={(event) => update("wow64", event.currentTarget.checked)}
+      />
+      <span>{labels.wow64}{#if wow64Missing} ({labels.notInstalled}){/if}</span>
     </label>
   </div>
 
@@ -110,6 +158,19 @@
     />
     <span>{labels.gamescopeFullscreen}</span>
   </label>
+
+  <label class="performance-fps">
+    <span>{labels.fpsLimit}</span>
+    <input
+      type="number"
+      min="0"
+      max="1000"
+      step="1"
+      value={options.fps_limit || ""}
+      disabled={disabled}
+      oninput={(event) => update("fps_limit", numberInputValue(event))}
+    />
+  </label>
 </div>
 
 <style>
@@ -126,7 +187,8 @@
     gap: 8px;
   }
 
-  .performance-values label {
+  .performance-values label,
+  .performance-fps {
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -135,7 +197,8 @@
     font-size: 11px;
   }
 
-  .performance-values input {
+  .performance-values input,
+  .performance-fps input {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;

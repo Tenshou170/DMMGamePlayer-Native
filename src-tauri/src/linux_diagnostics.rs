@@ -26,6 +26,11 @@ pub struct LinuxRuntimeDiagnostics {
     pub vulkan: VulkanProbeStatus,
     pub notification_portal: bool,
     pub game_mode_portal: bool,
+    pub gamemode_available: bool,
+    pub mangohud_available: bool,
+    pub gamescope_available: bool,
+    pub winetricks_available: bool,
+    pub loader_32bit_available: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -73,7 +78,31 @@ pub async fn collect() -> LinuxRuntimeDiagnostics {
         vulkan,
         notification_portal,
         game_mode_portal,
+        gamemode_available: command_exists("gamemoderun"),
+        mangohud_available: command_exists("mangohud"),
+        gamescope_available: command_exists("gamescope"),
+        winetricks_available: command_exists("winetricks"),
+        loader_32bit_available: loader_32bit_exists(),
     }
+}
+
+fn command_exists(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
+}
+
+fn loader_32bit_exists() -> bool {
+    [
+        "/lib/ld-linux.so.2",
+        "/usr/lib/ld-linux.so.2",
+        "/usr/lib32/ld-linux.so.2",
+        "/lib/i386-linux-gnu/ld-linux.so.2",
+        "/run/current-system/sw/lib/ld-linux.so.2",
+    ]
+    .iter()
+    .any(|path| std::path::Path::new(path).exists())
 }
 
 fn environment_value(keys: &[&str]) -> String {
