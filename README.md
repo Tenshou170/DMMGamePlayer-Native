@@ -13,23 +13,24 @@
   <img src="https://img.shields.io/badge/Tauri-2.13-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2.13" />
   <img src="https://img.shields.io/badge/Rust-1.85%2B-DEA584?style=flat-square&logo=rust&logoColor=white" alt="Rust 1.85+" />
   <img src="https://img.shields.io/badge/Svelte-5-FF3E00?style=flat-square&logo=svelte&logoColor=white" alt="Svelte 5" />
-  <img src="https://img.shields.io/badge/Platform-Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="Linux" />
+  <img src="https://img.shields.io/badge/Platform-x86__64%20Linux-FCC624?style=flat-square&logo=linux&logoColor=black" alt="x86_64 Linux" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
 </p>
 
-A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**, **SvelteKit**, and **WebKitGTK**.
+An unofficial native x86_64 Linux desktop client for DMM Game Player built with **Tauri**, **Rust**, **SvelteKit**, and **WebKitGTK**.
 
 > [!NOTE]
 > This is an **unofficial**, community-developed open-source client and is not affiliated with, endorsed by, or supported by the official service.
 
 ## Features
 
-- **Native Linux Desktop Shell**: Lightweight Tauri + WebKitGTK wrapper with system tray integration, `dmmgameplayer://` protocol handling, and per-game desktop shortcuts.
-- **Unified Library & Store**: Browse the catalog, manage installed games, and launch titles from a single interface.
-- **Built-in Download & Install Pipeline**: Resumable downloads, checksum verification, archive extraction, and install-queue management.
-- **Proton-First Windows Compatibility**: Launches Windows titles via Proton (Steam Proton, GE-Proton, or `umu-run`) with shared or per-game prefixes, custom environment variables, and prefix utility tools (`winecfg`, `winetricks`, `regedit`, `taskmgr`, Explorer, command prompt).
-- **Browser-Based Authentication & Session Persistence**: Embedded WebView sign-in flow with persisted session state.
-- **Built-in CLI & IPC Controller**: Control the running app or launch games from the terminal (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch <PRODUCT_ID>`, `uninstall`, `handle-protocol`, `logs`, `notifications`, `show`, `hide`, `navigate`, `quit`).
+- **Native Linux Desktop Shell**: Tauri + WebKitGTK app with English, Japanese, and Simplified Chinese locales, system tray integration (with recently played quick-launch items), `dmmgameplayer://` URI handling, WebKit crash recovery, structured session logs, and optional Discord Rich Presence.
+- **Unified Store & Library**: Browse stores, catalogs, rankings, subscriptions, missions, coupons, and notifications; launch browser games in dedicated WebKit windows with shared session persistence and local playtime tracking.
+- **Resumable Download Pipeline**: Progress tracking, pause/resume, cancellation, speed limiting, checksum verification, and restart-safe install queue.
+- **Proton-First Windows Compatibility**: Launches Windows titles via `umu-run` or Proton directly, with shared or per-game prefixes, reserved env-var guards, GameMode/MangoHud/Gamescope/Wayland/HDR/FPS-limit controls, and NixOS-aware Vulkan/GPU discovery.
+- **Managed Local Proton Catalog**: Lists and installs x86_64 releases from GE-Proton, DWProton, Proton-CachyOS (`stable`/`preview`), and Proton-Wineland into `~/.local/share/dmmgp-native/runners/` without modifying Steam's `compatibilitytools.d`.
+- **Prefix & Shortcut Utilities**: `winetricks`, WebView2 setup, running arbitrary `.exe`/`.bat`/`.cmd`/`.msi`/`.reg` files inside a game prefix, savedata backup rotation (keeps 10) and restore, `.desktop` shortcuts, and Steam `shortcuts.vdf` export.
+- **Built-in CLI & IPC Controller**: Control the running app or manage games from the terminal (`status`, `auth`, `list-games`, `list-browser-games`, `install`, `launch <PRODUCT_ID>`, `stop <PRODUCT_ID>`, `uninstall`, `handle-protocol`, `logs`, `notifications`, `show`, `hide`, `navigate`, `quit`).
 
 > [!IMPORTANT]
 > **In-app purchases, point charging, and other payment flows are intentionally disabled** in this client. Use an official web browser or client for any billing or purchase actions.
@@ -57,7 +58,7 @@ A native Linux desktop client for DMM Game Player built with **Tauri**, **Rust**
 
 ### Download Prebuilt Packages
 
-Prebuilt x86_64 Linux packages (`.deb`, `.rpm`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page. ARM64 is not supported.
+Prebuilt **x86_64 Linux** packages (`.deb`, `.rpm`, Arch `.pkg.tar.zst`, and `.tar.gz` bundles) are published on the [GitHub Releases](https://github.com/Tenshou170/DMMGamePlayer-Native/releases) page. ARM64 is not supported.
 
 See [Distro & Packaging Guide](docs/DISTROS.md) for distribution-specific runtime dependencies and installation notes.
 
@@ -67,8 +68,8 @@ See [Distro & Packaging Guide](docs/DISTROS.md) for distribution-specific runtim
 
 - **Rust** `1.85+` (edition `2024`)
 - **Node.js** `24+` and `npm`
-- **Architecture**: x86_64 Linux only; ARM64 is not supported.
-- **Tauri Linux system dependencies**: WebKitGTK 4.1, GTK 3, `libsoup3`, `librsvg`, `openssl`, `pkg-config`, and standard C build tools (see [Distro & Packaging Guide](docs/DISTROS.md) for distro package lists). AppIndicator is optional and only needed for tray-icon support on desktops that use it.
+- **Architecture**: x86_64 Linux only
+- **System libraries**: WebKitGTK 4.1, GTK 3, `libsoup3`, `librsvg`, `openssl`, `pkg-config`, standard C build tools, and optionally `libayatana-appindicator3` for tray icons (see [Distro & Packaging Guide](docs/DISTROS.md)).
 
 ```bash
 git clone https://github.com/Tenshou170/DMMGamePlayer-Native.git
@@ -76,8 +77,6 @@ cd DMMGamePlayer-Native
 npm ci
 npm run tauri build -- --no-bundle
 ```
-
-This builds the application without creating distribution packages. To build a `.deb`, `.rpm`, Arch package, or installable tarball, follow the [Distro & Packaging Guide](docs/DISTROS.md).
 
 For local development with hot-reload:
 
@@ -87,16 +86,14 @@ npm run tauri dev
 
 ## Nix / NixOS
 
-The repository ships a `flake.nix` for reproducible package builds and a separate `shell.nix` for development dependencies.
+The repository ships a `flake.nix` (with `packages`, `apps`, `overlays.default`, and `devShells.x86_64-linux.default`) plus `default.nix` and `shell.nix`.
 
 ### Binary Cache (Cachix)
 
-A public Cachix cache is configured. When matching store paths have been uploaded, Nix can use them instead of compiling Tauri and Rust dependencies; cache coverage depends on the manually triggered cache workflow. If no matching path is available, Nix builds from source.
+Prebuilt `x86_64-linux` store paths are cached on Cachix when populated by the release workflow:
 
 - **Substituter:** `https://dmmgp-native.cachix.org`
 - **Public Key:** `dmmgp-native.cachix.org-1:MdoXkHNB4+iY5ANs0tfvDZMsnnLyK/D3Y9dRF+PzH6M=`
-
-Using the Cachix CLI:
 
 ```bash
 cachix use dmmgp-native
@@ -122,8 +119,8 @@ nix run github:Tenshou170/DMMGamePlayer-Native
 # Build the package locally
 nix build
 
-# Enter the development shell via shell.nix (Rust, Node.js, WebKitGTK, pkg-config, etc.)
-nix-shell
+# Enter the development shell (supports both `nix develop` and `nix-shell`)
+nix develop
 ```
 
 ## Documentation
