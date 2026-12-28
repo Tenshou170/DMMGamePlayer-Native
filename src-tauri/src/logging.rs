@@ -1,20 +1,25 @@
 //! Session-scoped file logging for Rust diagnostics.
 //!
-//! Records use UTC timestamps and severity/target fields. The active session is kept separate
-//! from one archived session, with both files size-limited and stale files pruned at startup.
+//! Records use UTC timestamps, severity, and target fields. Secrets (`actauth`, bearer tokens,
+//! `access_token`, etc.) are redacted before writing. The active session rotates across up to
+//! three archived files (`dmmgp-native.log.1` .. `.3`), with size limits and 14-day retention.
+//!
+//! The minimum level defaults to `DEBUG` in debug builds and `INFO` in release builds, and can
+//! be overridden with `DMMGP_LOG` (or `RUST_LOG`).
 
 use crate::paths::AppPaths;
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_ARCHIVES: usize = 3;
 const MAX_MESSAGE_CHARS: usize = 4096;
+const TAIL_READ_BYTES: u64 = 256 * 1024;
 const LOG_RETENTION: Duration = Duration::from_secs(14 * 24 * 60 * 60);
-const ARCHIVE_EXTENSION: &str = "log.1";
 
 static LOGGER: OnceLock<FileLogger> = OnceLock::new();
 static INITIALIZATION: OnceLock<Result<(), String>> = OnceLock::new();
@@ -22,11 +27,13 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 struct FileLogger {
     paths: AppPaths,
+    level: LevelFilter,
+    echo_all_to_stderr: bool,
 }
 
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= Level::Debug
+        metadata.level() <= self.level
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -34,56 +41,116 @@ impl Log for FileLogger {
             return;
         }
 
-        if let Err(error) = append_record(
-            &self.paths,
-            record.level(),
-            record.target(),
-            &record.args().to_string(),
-        ) {
+        let message = redact_secrets(&record.args().to_string());
+        if self.echo_all_to_stderr || record.level() <= Level::Warn {
+            let line = format_record(&timestamp(), record.level(), record.target(), &message);
+            let _ = writeln!(io::stderr(), "{line}");
+        }
+
+        if let Err(error) = append_record(&self.paths, record.level(), record.target(), &message) {
             eprintln!("Could not write launcher log: {error}");
         }
     }
 
-    fn flush(&self) {}
+    fn flush(&self) {
+        let _ = io::stderr().flush();
+    }
 }
 
 pub fn log_file(paths: &AppPaths) -> PathBuf {
     paths.logs_dir().join("dmmgp-native.log")
 }
 
-fn archive_file(paths: &AppPaths) -> PathBuf {
-    log_file(paths).with_extension(ARCHIVE_EXTENSION)
+fn archive_file(paths: &AppPaths, index: usize) -> PathBuf {
+    paths.logs_dir().join(format!("dmmgp-native.log.{index}"))
+}
+
+fn default_level_filter() -> LevelFilter {
+    if cfg!(debug_assertions) {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Info
+    }
+}
+
+fn parse_level_filter(raw: &str) -> Option<LevelFilter> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => Some(LevelFilter::Off),
+        "error" => Some(LevelFilter::Error),
+        "warn" | "warning" => Some(LevelFilter::Warn),
+        "info" => Some(LevelFilter::Info),
+        "debug" => Some(LevelFilter::Debug),
+        "trace" => Some(LevelFilter::Trace),
+        _ => None,
+    }
+}
+
+fn configured_level_filter() -> (LevelFilter, bool) {
+    for var in ["DMMGP_LOG", "RUST_LOG"] {
+        if let Ok(raw) = std::env::var(var)
+            && let Some(level) = parse_level_filter(&raw)
+        {
+            return (level, true);
+        }
+    }
+    (default_level_filter(), cfg!(debug_assertions))
 }
 
 pub fn initialize(paths: AppPaths) -> Result<(), String> {
     INITIALIZATION
         .get_or_init(|| {
-            let logger = LOGGER.get_or_init(|| FileLogger { paths });
+            let (level, echo_all_to_stderr) = configured_level_filter();
+            let logger = LOGGER.get_or_init(|| FileLogger {
+                paths,
+                level,
+                echo_all_to_stderr,
+            });
             log::set_logger(logger)
                 .map_err(|_| "a global logger is already installed".to_string())?;
-            log::set_max_level(LevelFilter::Debug);
+            log::set_max_level(level);
             Ok(())
         })
         .clone()
 }
 
-/// Start a fresh GUI-session log while keeping one recent session for troubleshooting.
+/// Start a fresh GUI-session log while rotating up to `MAX_ARCHIVES` recent sessions.
 pub fn start_session(paths: &AppPaths) -> io::Result<()> {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     fs::create_dir_all(paths.logs_dir())?;
 
     let now = SystemTime::now();
+    for index in 1..=MAX_ARCHIVES {
+        remove_if_stale(&archive_file(paths, index), now)?;
+    }
     let active = log_file(paths);
-    let archive = archive_file(paths);
-    remove_if_stale(&archive, now)?;
     remove_if_stale(&active, now)?;
 
     match fs::metadata(&active) {
-        Ok(_) => rotate_file(&active, &archive)?,
+        Ok(meta) if meta.len() > 0 => rotate_logs(paths)?,
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
 
+    Ok(())
+}
+
+/// Remove the active log and all archived session logs.
+pub fn clear_logs(paths: &AppPaths) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut targets = vec![log_file(paths)];
+    for index in 1..=MAX_ARCHIVES {
+        targets.push(archive_file(paths, index));
+    }
+    for path in targets {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Could not remove log {}: {error}", path.display()));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -99,18 +166,43 @@ pub fn tail_lines(text: &str, max_lines: usize) -> String {
     lines.join("\n")
 }
 
-/// Read the current session's log; the previous session remains available in the log folder.
+/// Read the trailing entries of the current session's log without loading unbounded files.
 pub fn read_tail(paths: &AppPaths, max_lines: usize) -> Result<String, String> {
-    match fs::read_to_string(log_file(paths)) {
-        Ok(text) => Ok(tail_lines(&text, max_lines)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(format!("Could not read the log file: {error}")),
+    let path = log_file(paths);
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(format!("Could not read the log file: {error}")),
+    };
+    let len = file
+        .metadata()
+        .map_err(|error| format!("Could not read the log metadata: {error}"))?
+        .len();
+    let start = len.saturating_sub(TAIL_READ_BYTES);
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))
+            .map_err(|error| format!("Could not seek the log file: {error}"))?;
     }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
+        .map_err(|error| format!("Could not read the log file: {error}"))?;
+    let lossy = String::from_utf8_lossy(&buf);
+    let trimmed = if start > 0 {
+        // Drop a potentially partial first line after seeking into the middle of the file.
+        lossy
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&lossy)
+    } else {
+        &lossy
+    };
+    Ok(tail_lines(trimmed, max_lines))
 }
 
 /// Record a fallback message when the global logger could not be installed.
 pub fn log_line(paths: &AppPaths, line: &str) {
-    if let Err(error) = append_record(paths, Level::Error, "logging", line) {
+    let sanitized = redact_secrets(line);
+    if let Err(error) = append_record(paths, Level::Error, "logging", &sanitized) {
         eprintln!("Could not write launcher log: {error}");
     }
 }
@@ -120,7 +212,8 @@ fn append_record(paths: &AppPaths, level: Level, target: &str, message: &str) ->
     let directory = paths.logs_dir();
     fs::create_dir_all(&directory)?;
 
-    let line = format_record(&timestamp(), level, target, message);
+    let sanitized = redact_secrets(message);
+    let line = format_record(&timestamp(), level, target, &sanitized);
     let line_bytes = line.len() as u64 + 1;
     let path = log_file(paths);
     let current_bytes = match fs::metadata(&path) {
@@ -129,7 +222,7 @@ fn append_record(paths: &AppPaths, level: Level, target: &str, message: &str) ->
         Err(error) => return Err(error),
     };
     if current_bytes.saturating_add(line_bytes) > MAX_FILE_BYTES {
-        rotate_file(&path, &archive_file(paths))?;
+        rotate_logs(paths)?;
     }
 
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
@@ -137,14 +230,27 @@ fn append_record(paths: &AppPaths, level: Level, target: &str, message: &str) ->
     file.write_all(b"\n")
 }
 
-fn rotate_file(active: &Path, archive: &Path) -> io::Result<()> {
-    match fs::remove_file(archive) {
+fn rotate_logs(paths: &AppPaths) -> io::Result<()> {
+    let oldest = archive_file(paths, MAX_ARCHIVES);
+    match fs::remove_file(&oldest) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
 
-    match fs::rename(active, archive) {
+    for index in (1..MAX_ARCHIVES).rev() {
+        let src = archive_file(paths, index);
+        let dst = archive_file(paths, index + 1);
+        match fs::rename(&src, &dst) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+
+    let active = log_file(paths);
+    let first_archive = archive_file(paths, 1);
+    match fs::rename(&active, &first_archive) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
@@ -199,6 +305,66 @@ fn single_line(text: &str) -> String {
         line.push_str("...");
     }
     line
+}
+
+/// Redact common credential/token patterns before persisting or printing log lines.
+fn redact_secrets(text: &str) -> String {
+    const SECRET_KEYS: [&str; 5] = [
+        "actauth",
+        "access_token",
+        "refresh_token",
+        "service_token",
+        "bearer ",
+    ];
+    let mut out = text.to_string();
+    for key in SECRET_KEYS {
+        out = redact_key_value(&out, key);
+    }
+    out
+}
+
+fn redact_key_value(input: &str, key: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut result = String::with_capacity(input.len());
+    let mut cursor = 0;
+
+    while let Some(rel) = lower[cursor..].find(key) {
+        let key_start = cursor + rel;
+        let key_end = key_start + key.len();
+        result.push_str(&input[cursor..key_end]);
+
+        let rest = &input[key_end..];
+        let (sep_len, value_start_offset) = if key == "bearer " {
+            (0, 0)
+        } else if let Some(after_quote) = rest.strip_prefix("\":\"") {
+            (3, after_quote.len() - after_quote.len())
+        } else if let Some(stripped) = rest.strip_prefix("\": \"") {
+            let _ = stripped;
+            (4, 0)
+        } else if rest.starts_with('=') || rest.starts_with(':') {
+            let trimmed_len = rest[1..].len() - rest[1..].trim_start().len();
+            (1 + trimmed_len, 0)
+        } else {
+            cursor = key_end;
+            continue;
+        };
+        let _ = value_start_offset;
+
+        result.push_str(&rest[..sep_len]);
+        let val_slice = &rest[sep_len..];
+        let val_end = val_slice
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '}' | ']' | '&')
+            })
+            .unwrap_or(val_slice.len());
+        if val_end > 0 {
+            result.push_str("[REDACTED]");
+        }
+        cursor = key_end + sep_len + val_end;
+    }
+
+    result.push_str(&input[cursor..]);
+    result
 }
 
 /// Panics in a GUI process are invisible; log them before the default hook prints to a terminal
@@ -257,10 +423,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_supported_level_filters() {
+        assert_eq!(parse_level_filter("off"), Some(LevelFilter::Off));
+        assert_eq!(parse_level_filter("ERROR"), Some(LevelFilter::Error));
+        assert_eq!(parse_level_filter("warning"), Some(LevelFilter::Warn));
+        assert_eq!(parse_level_filter("info"), Some(LevelFilter::Info));
+        assert_eq!(parse_level_filter("debug"), Some(LevelFilter::Debug));
+        assert_eq!(parse_level_filter("trace"), Some(LevelFilter::Trace));
+        assert_eq!(parse_level_filter("invalid"), None);
+    }
+
+    #[test]
+    fn redacts_tokens_and_auth_headers() {
+        assert_eq!(
+            redact_secrets("actauth=secret123&foo=bar"),
+            "actauth=[REDACTED]&foo=bar"
+        );
+        assert_eq!(
+            redact_secrets(r#"{"access_token":"tok_abc","ok":true}"#),
+            r#"{"access_token":"[REDACTED]","ok":true}"#
+        );
+        assert_eq!(
+            redact_secrets("Authorization: Bearer ghp_secret999 done"),
+            "Authorization: Bearer [REDACTED] done"
+        );
+    }
+
+    #[test]
     fn facade_records_are_written_with_their_severity_and_target() {
         let paths = test_paths();
         let logger = FileLogger {
             paths: paths.clone(),
+            level: LevelFilter::Debug,
+            echo_all_to_stderr: false,
         };
         let args = format_args!("captured warning");
         let record = Record::builder()
@@ -302,23 +497,34 @@ mod tests {
     }
 
     #[test]
-    fn new_session_archives_old_entries_and_viewer_shows_only_current_session() {
+    fn new_session_rotates_multiple_archives_and_viewer_shows_current_session() {
         let paths = test_paths();
         let active = log_file(&paths);
         fs::create_dir_all(active.parent().unwrap()).unwrap();
-        fs::write(&active, "old startup version 0.3.0\n").unwrap();
+        fs::write(&active, "session 1\n").unwrap();
 
         start_session(&paths).unwrap();
-        log_line(&paths, "current session started");
+        fs::write(&active, "session 2\n").unwrap();
+        start_session(&paths).unwrap();
+        log_line(&paths, "session 3");
 
         assert_eq!(
             read_tail(&paths, 10).unwrap().split(": ").last(),
-            Some("current session started")
+            Some("session 3")
         );
         assert_eq!(
-            fs::read_to_string(archive_file(&paths)).unwrap(),
-            "old startup version 0.3.0\n"
+            fs::read_to_string(archive_file(&paths, 1)).unwrap(),
+            "session 2\n"
         );
+        assert_eq!(
+            fs::read_to_string(archive_file(&paths, 2)).unwrap(),
+            "session 1\n"
+        );
+
+        clear_logs(&paths).unwrap();
+        assert!(!active.exists());
+        assert!(!archive_file(&paths, 1).exists());
+        assert!(!archive_file(&paths, 2).exists());
 
         fs::remove_dir_all(paths.state.parent().unwrap()).unwrap();
     }
@@ -327,7 +533,7 @@ mod tests {
     fn new_session_removes_logs_older_than_the_retention_period() {
         let paths = test_paths();
         let active = log_file(&paths);
-        let archive = archive_file(&paths);
+        let archive = archive_file(&paths, 1);
         fs::create_dir_all(active.parent().unwrap()).unwrap();
         let stale_time = SystemTime::now() - LOG_RETENTION - Duration::from_secs(60);
         for path in [&active, &archive] {
@@ -357,7 +563,7 @@ mod tests {
         log_line(&paths, "new record");
 
         assert_eq!(
-            fs::metadata(archive_file(&paths)).unwrap().len(),
+            fs::metadata(archive_file(&paths, 1)).unwrap().len(),
             MAX_FILE_BYTES
         );
         assert!(read_tail(&paths, 1).unwrap().ends_with("new record"));

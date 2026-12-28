@@ -127,6 +127,11 @@ pub(super) fn read_log_tail(
     logging::read_tail(&state.paths, max_lines)
 }
 
+#[tauri::command]
+pub(super) fn clear_logs(state: State<'_, AppState>) -> Result<(), String> {
+    logging::clear_logs(&state.paths)
+}
+
 /// Lightweight UI state (recently checked games, hero audio) kept in XDG config instead of the
 /// webview's localStorage, so it survives cache clears and stays beside the other user data.
 #[tauri::command]
