@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "dmmgp-native"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
