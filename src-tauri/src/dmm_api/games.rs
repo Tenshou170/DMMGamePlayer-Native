@@ -232,6 +232,31 @@ impl DmmClient {
         }
     }
 
+    /// Resolve `game_type` and `game_os` from legacy floor/domain keys (`POST /v5/gametype`).
+    ///
+    /// Valid `floor_type` values are `"free"`, `"paid"`, or `"premium"`; the official client sends
+    /// `"app-gameplayer.dmm.com"` (general) or `"app-gameplayer.dmm.co.jp"` (adult) for `domain`.
+    #[allow(dead_code)]
+    pub async fn get_game_type_from_old_keys(
+        &self,
+        product_id: &str,
+        floor_type: &str,
+        domain: &str,
+    ) -> Result<serde_json::Value, String> {
+        let body = serde_json::json!({
+            "product_id": product_id,
+            "floor_type": floor_type,
+            "domain": domain,
+            "mac_address": self.device.mac_address,
+            "hdd_serial": self.device.hdd_serial,
+            "motherboard": self.device.motherboard,
+            "user_os": self.device.user_os,
+        });
+        self.post_v5("/v5/gametype", body)
+            .await
+            .map_err(String::from)
+    }
+
     /// `/v5/uninstall` — fetch official uninstall metadata (`install_dir`,
     /// `is_exec_uninstall_file`, `uninstall_file_name`, etc.).
     pub async fn get_uninstall_info(

@@ -44,6 +44,7 @@ impl DmmClient {
             self.session.access_token = Some(token.to_string());
             self.save_session()?;
             let _ = self.fetch_user_info().await;
+            let _ = self.record_login().await;
             return Ok(token.to_string());
         }
         Err(res["error"]
@@ -140,6 +141,20 @@ impl DmmClient {
             .as_str()
             .unwrap_or("Failed to get user info")
             .to_string())
+    }
+
+    /// Report a completed sign-in (`POST /v5/loginrecord`), matching the official client.
+    pub async fn record_login(&self) -> Result<(), String> {
+        let body = serde_json::json!({
+            "mac_address": self.device.mac_address,
+            "hdd_serial": self.device.hdd_serial,
+            "motherboard": self.device.motherboard,
+            "user_os": self.device.user_os,
+        });
+        self.post_v5("/v5/loginrecord", body)
+            .await
+            .map(|_| ())
+            .map_err(String::from)
     }
 
     pub async fn logout(&mut self) -> Result<(), String> {

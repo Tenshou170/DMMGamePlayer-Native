@@ -14,6 +14,34 @@ impl DmmClient {
             .map(|_| ())
             .map_err(String::from)
     }
+
+    /// Server-provided list of allowed startup views (`POST /v5/initviews/viewable`).
+    #[allow(dead_code)]
+    pub async fn get_viewable_init_views(&self) -> Result<Vec<String>, ApiError> {
+        let data = self
+            .post_v5("/v5/initviews/viewable", serde_json::json!({}))
+            .await?;
+        Ok(parse_viewable_init_views(&data))
+    }
+}
+
+fn parse_viewable_init_views(data: &serde_json::Value) -> Vec<String> {
+    data["view_files"]
+        .as_array()
+        .or_else(|| data["viewFiles"].as_array())
+        .or_else(|| data.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .or_else(|| item["view_file"].as_str())
+                        .or_else(|| item["viewFile"].as_str())
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_account_startup_page(data: &serde_json::Value) -> Option<&'static str> {
@@ -41,7 +69,9 @@ fn account_startup_page_request_body(page: &str) -> Option<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{account_startup_page_request_body, parse_account_startup_page};
+    use super::{
+        account_startup_page_request_body, parse_account_startup_page, parse_viewable_init_views,
+    };
     use serde_json::json;
 
     #[test]
@@ -77,5 +107,17 @@ mod tests {
             }))
         );
         assert_eq!(account_startup_page_request_body("subscription"), None);
+    }
+
+    #[test]
+    fn parses_viewable_init_views_shapes() {
+        assert_eq!(
+            parse_viewable_init_views(&json!({"view_files": ["myGame", "store"]})),
+            vec!["myGame", "store"]
+        );
+        assert_eq!(
+            parse_viewable_init_views(&json!([{"viewFile": "myGame"}, {"view_file": "store"}])),
+            vec!["myGame", "store"]
+        );
     }
 }

@@ -7,7 +7,7 @@ const API_BASE: &str = "https://apidgp-gameplayer.games.dmm.com";
 const WS_API_BASE: &str = "https://api-wsdgp.games.dmm.com";
 const DEFAULT_CLIENT_VERSION: &str = "5.5.30";
 /// The official client includes its Electron runtime version in the API User-Agent.
-const CLIENT_ELECTRON_VERSION: &str = "45.3.3";
+const CLIENT_ELECTRON_VERSION: &str = "45.8.0";
 /// Total attempts for one request when the failure is worth retrying.
 const REQUEST_ATTEMPTS: usize = 3;
 
