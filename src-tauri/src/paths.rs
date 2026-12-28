@@ -72,6 +72,10 @@ impl AppPaths {
         self.data.join("prefixes")
     }
 
+    pub fn runners_root(&self) -> PathBuf {
+        self.data.join("runners")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.state.join("logs")
     }
@@ -113,5 +117,6 @@ mod tests {
         );
         assert_eq!(paths.games_root(), PathBuf::from("/data/games"));
         assert_eq!(paths.prefixes_root(), PathBuf::from("/data/prefixes"));
+        assert_eq!(paths.runners_root(), PathBuf::from("/data/runners"));
     }
 }
