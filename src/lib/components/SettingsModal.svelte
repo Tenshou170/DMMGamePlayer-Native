@@ -173,7 +173,7 @@
     if (logLevelFilter === "ALL" || !logText) return logText;
     return logText
       .split("\n")
-      .filter((line) => line.includes(` ${logLevelFilter}`))
+      .filter((line) => line.trimStart().split(/\s+/)[1] === logLevelFilter)
       .join("\n");
   });
 

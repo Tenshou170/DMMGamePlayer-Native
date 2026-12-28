@@ -123,11 +123,17 @@ fn append_shortcut_vdf(
     start_dir: &str,
     launch_options: &str,
 ) -> Vec<u8> {
-    let existing_needle = launch_options.as_bytes();
+    // Match the full null-delimited LaunchOptions field so `launch game` does not collide with
+    // `launch game_2`.
+    let mut existing_needle =
+        Vec::with_capacity(b"LaunchOptions\0".len() + launch_options.len() + 1);
+    existing_needle.extend_from_slice(b"LaunchOptions\0");
+    existing_needle.extend_from_slice(launch_options.as_bytes());
+    existing_needle.push(0);
     if !existing.is_empty()
         && existing
             .windows(existing_needle.len())
-            .any(|window| window == existing_needle)
+            .any(|window| window == existing_needle.as_slice())
     {
         return existing.to_vec();
     }
@@ -219,5 +225,31 @@ mod tests {
             "launch game-1",
         );
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn prefix_product_id_does_not_collide() {
+        let first = append_shortcut_vdf(
+            &[],
+            "Game 10",
+            "\"/usr/bin/dmmgp-native\"",
+            "\"/usr/bin\"",
+            "launch game-10",
+        );
+        let second = append_shortcut_vdf(
+            &first,
+            "Game 1",
+            "\"/usr/bin/dmmgp-native\"",
+            "\"/usr/bin\"",
+            "launch game-1",
+        );
+        assert_ne!(first, second);
+        assert_eq!(
+            second
+                .windows(b"AppName\0".len())
+                .filter(|w| *w == b"AppName\0")
+                .count(),
+            2
+        );
     }
 }

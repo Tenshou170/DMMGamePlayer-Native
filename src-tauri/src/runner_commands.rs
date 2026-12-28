@@ -746,6 +746,9 @@ pub(super) async fn run_file_in_prefix(
     } else {
         let mut c = std::process::Command::new(&runner);
         c.arg("run");
+        if let Some(steam_root) = crate::runner::steam_install_path_for_runner(Path::new(&runner)) {
+            c.env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam_root);
+        }
         c.env("STEAM_COMPAT_DATA_PATH", proton_data_path(&prefix));
         c.env(
             "WINEPREFIX",

@@ -337,7 +337,7 @@ fn umu_runner_command(umu_bin: &Path, concurrent_prefix_launch: bool) -> Vec<Str
 /// whitespace separates arguments, double quotes group a value and are removed, and quoted
 /// segments keep their inner spaces. Naive `split_whitespace` breaks `--path "C:\Program Files"`.
 /// Match a Proton build to the Steam root whose library contains it.
-fn steam_install_path_for_runner(runner_path: &Path) -> Option<PathBuf> {
+pub(crate) fn steam_install_path_for_runner(runner_path: &Path) -> Option<PathBuf> {
     let roots = steam_roots();
     steam_root_for_runner(&roots, runner_path)
 }
