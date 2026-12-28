@@ -14,4 +14,12 @@ ignore = [
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0372",
+
+    # Crate: zbus 5.x
+    # Advisory: RUSTSEC-2026-0724 (unknown header field can cut a program off from D-Bus).
+    # Reason: The Tauri 2 opener and single-instance plugins require zbus 5.x. 5.19.1 includes
+    # the fix backported to the 5.x branch, but the advisory database does not list 5.19.1 as
+    # patched yet (RustSec/advisory-db PR #3841 is pending). Remove this ignore when the advisory
+    # database is updated.
+    "RUSTSEC-2026-0724",
 ]
