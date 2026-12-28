@@ -110,14 +110,29 @@ fn is_safe_segment(name: &str) -> bool {
         && !name.contains('\0')
 }
 
+/// Download progress payload emitted while installing a Proton release.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProtonInstallProgress {
+    pub version: String,
+    pub phase: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
 /// Download, optionally verify SHA-256, and extract a Proton release archive into
 /// `<runners_root>/<source_subdir>/<version>/` (never touching Steam's `compatibilitytools.d`).
-pub async fn install_release(
+pub async fn install_release_with_progress<F>(
     release: &ProtonRelease,
     runners_root: &std::path::Path,
-) -> Result<std::path::PathBuf, String> {
+    cancel: &std::sync::atomic::AtomicBool,
+    mut on_progress: F,
+) -> Result<std::path::PathBuf, String>
+where
+    F: FnMut(ProtonInstallProgress),
+{
     use futures_util::StreamExt;
     use std::io::Write;
+    use std::sync::atomic::Ordering;
 
     if !is_safe_segment(&release.version) {
         return Err(format!("Invalid release version name: {}", release.version));
@@ -167,9 +182,24 @@ pub async fn install_release(
         .error_for_status()
         .map_err(|e| format!("Download request failed: {e}"))?;
 
+    let total_bytes = resp.content_length();
+    let mut downloaded_bytes = 0u64;
+    let mut last_emit = std::time::Instant::now();
+    on_progress(ProtonInstallProgress {
+        version: release.version.clone(),
+        phase: "downloading".to_string(),
+        downloaded_bytes: 0,
+        total_bytes,
+    });
+
     let mut file = std::fs::File::create(&archive_path).map_err(|e| e.to_string())?;
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            drop(file);
+            cleanup(&archive_path, &extract_dir);
+            return Err("Download cancelled".to_string());
+        }
         let chunk = match chunk {
             Ok(bytes) => bytes,
             Err(e) => {
@@ -181,6 +211,16 @@ pub async fn install_release(
             cleanup(&archive_path, &extract_dir);
             return Err(format!("Failed to write archive: {e}"));
         }
+        downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
+        if last_emit.elapsed() >= Duration::from_millis(120) {
+            on_progress(ProtonInstallProgress {
+                version: release.version.clone(),
+                phase: "downloading".to_string(),
+                downloaded_bytes,
+                total_bytes,
+            });
+            last_emit = std::time::Instant::now();
+        }
     }
     if let Err(e) = file.flush() {
         cleanup(&archive_path, &extract_dir);
@@ -188,12 +228,25 @@ pub async fn install_release(
     }
     drop(file);
 
-    if let Some(expected) = release.sha256.as_deref()
-        && let Err(e) = verify_sha256_file(&archive_path, expected)
-    {
-        cleanup(&archive_path, &extract_dir);
-        return Err(e);
+    if let Some(expected) = release.sha256.as_deref() {
+        on_progress(ProtonInstallProgress {
+            version: release.version.clone(),
+            phase: "verifying".to_string(),
+            downloaded_bytes,
+            total_bytes,
+        });
+        if let Err(e) = verify_sha256_file(&archive_path, expected) {
+            cleanup(&archive_path, &extract_dir);
+            return Err(e);
+        }
     }
+
+    on_progress(ProtonInstallProgress {
+        version: release.version.clone(),
+        phase: "extracting".to_string(),
+        downloaded_bytes,
+        total_bytes,
+    });
 
     let extract_res = tokio::task::spawn_blocking({
         let archive_path = archive_path.clone();
@@ -201,15 +254,21 @@ pub async fn install_release(
         let dest_dir = dest_dir.clone();
         move || -> Result<(), String> {
             std::fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-            let status = std::process::Command::new("tar")
+            let output = std::process::Command::new("tar")
                 .arg("-xf")
                 .arg(&archive_path)
                 .arg("-C")
                 .arg(&extract_dir)
-                .status()
+                .output()
                 .map_err(|e| format!("Failed to invoke tar: {e}"))?;
-            if !status.success() {
-                return Err("Failed to extract Proton archive".to_string());
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                let detail = if stderr.is_empty() {
+                    format!("exit status {}", output.status)
+                } else {
+                    stderr
+                };
+                return Err(format!("Failed to extract Proton archive: {detail}"));
             }
             let payload_dir = single_subdir_or_self(&extract_dir)?;
             if dest_dir.exists() {

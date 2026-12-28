@@ -629,6 +629,21 @@
                   {diagnostics.linux.game_mode_portal ? t("available") : t("unavailable")}
                 </span>
               </div>
+              <div class="diagnostics-row">
+                <span class="form-lbl">{t("diagnostics_tools")}</span>
+                <span class="diagnostics-value">
+                  GameMode: {diagnostics.linux.gamemode_available ? t("available") : t("unavailable")} ·
+                  MangoHud: {diagnostics.linux.mangohud_available ? t("available") : t("unavailable")} ·
+                  Gamescope: {diagnostics.linux.gamescope_available ? t("available") : t("unavailable")} ·
+                  Winetricks: {diagnostics.linux.winetricks_available ? t("available") : t("unavailable")}
+                </span>
+              </div>
+              <div class="diagnostics-row">
+                <span class="form-lbl">{t("diagnostics_32bit_loader")}</span>
+                <span class="diagnostics-value">
+                  {diagnostics.linux.loader_32bit_available ? t("available") : t("unavailable")}
+                </span>
+              </div>
             </div>
             {#if diagnostics.linux.vulkan === "unavailable"}
               <p class="form-hint" role="note">{t("vulkan_unavailable_advice")}</p>

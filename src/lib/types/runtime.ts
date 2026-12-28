@@ -34,6 +34,13 @@ export interface ProtonRelease {
   html_url: string | null;
 }
 
+export interface ProtonInstallProgress {
+  version: string;
+  phase: "downloading" | "verifying" | "extracting";
+  downloaded_bytes: number;
+  total_bytes: number | null;
+}
+
 export interface SavedataBackupInfo {
   filename: string;
   path: string;

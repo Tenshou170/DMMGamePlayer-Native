@@ -83,6 +83,7 @@
   let steamExportStatus = $state("");
   let runFilePath = $state("");
   let runFileBusy = $state(false);
+  let stopGameBusy = $state(false);
   let savedataBackups = $state<SavedataBackupInfo[] | null>(null);
   let savedataRestoreBusy = $state(false);
 
@@ -90,12 +91,41 @@
     steamExportBusy = true;
     steamExportStatus = "";
     try {
-      const updated = await api.exportSteamShortcut(game.product_id, game.title);
+      const updated = await api.exportSteamShortcut(
+        game.product_id,
+        game.title,
+        game.package_image_url
+      );
       steamExportStatus = t("exported_to_steam", { count: updated.length });
     } catch (error) {
       steamExportStatus = formatApiError(error);
     } finally {
       steamExportBusy = false;
+    }
+  }
+
+  async function handlePickPrefixFile() {
+    try {
+      const picked = await api.pickPrefixFile();
+      if (picked) runFilePath = picked;
+    } catch (error) {
+      gamePrefixStatus = formatApiError(error);
+    }
+  }
+
+  async function handleStopGame() {
+    stopGameBusy = true;
+    gamePrefixStatus = "";
+    try {
+      const count = await api.stopGame(game.product_id);
+      gamePrefixStatus =
+        count > 0
+          ? t("stopped_game_processes", { count })
+          : t("no_running_game_process");
+    } catch (error) {
+      gamePrefixStatus = formatApiError(error);
+    } finally {
+      stopGameBusy = false;
     }
   }
 
@@ -208,6 +238,13 @@
           <Button variant="flat" onclick={() => void api.openGameFolder(game.product_id)}>
             {t("open_install_folder")}
           </Button>
+          <Button
+            variant="danger"
+            disabled={stopGameBusy}
+            onclick={() => void handleStopGame()}
+          >
+            {t("stop_game")}
+          </Button>
         </div>
         {#if gameVerifyResult}
           <div class="verb-status-line">
@@ -299,6 +336,9 @@
             bind:value={runFilePath}
             placeholder={t("run_file_placeholder")}
           />
+          <Button variant="secondary" onclick={() => void handlePickPrefixFile()}>
+            {t("browse_file")}
+          </Button>
           <Button
             variant="flat"
             disabled={runFileBusy || !runFilePath.trim()}

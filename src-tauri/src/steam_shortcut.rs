@@ -163,9 +163,35 @@ fn append_shortcut_vdf(
     out
 }
 
+/// Download cover artwork bytes for Steam's grid cache (`<appid>p.png`).
+/// Returns `None` on failure so shortcut export still succeeds offline.
+fn fetch_cover_bytes(cover_url: &str) -> Option<Vec<u8>> {
+    let url = cover_url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    let output = std::process::Command::new("curl")
+        .arg("-fsSL")
+        .arg("--max-time")
+        .arg("10")
+        .arg(url)
+        .output()
+        .ok()?;
+    if output.status.success() && !output.stdout.is_empty() {
+        Some(output.stdout)
+    } else {
+        None
+    }
+}
+
 /// Export an installed game as a non-Steam shortcut launching `dmmgp-native launch <product_id>`.
+/// Optionally copies cover artwork into Steam's `userdata/<uid>/config/grid/<appid>p.png`.
 /// Returns the list of updated `shortcuts.vdf` paths.
-pub fn export_game_shortcut(product_id: &str, title: &str) -> Result<Vec<String>, String> {
+pub fn export_game_shortcut(
+    product_id: &str,
+    title: &str,
+    cover_url: Option<&str>,
+) -> Result<Vec<String>, String> {
     let config_dirs = find_userdata_config_dirs();
     if config_dirs.is_empty() {
         return Err("No Steam userdata directory found".to_string());
@@ -180,6 +206,8 @@ pub fn export_game_shortcut(product_id: &str, title: &str) -> Result<Vec<String>
             .to_string_lossy()
     );
     let launch_options = format!("launch {product_id}");
+    let appid = shortcut_appid(&exe, title);
+    let cover_bytes = cover_url.and_then(fetch_cover_bytes);
 
     let mut updated = Vec::new();
     for config_dir in config_dirs {
@@ -190,6 +218,16 @@ pub fn export_game_shortcut(product_id: &str, title: &str) -> Result<Vec<String>
             let tmp_path = config_dir.join("shortcuts.vdf.tmp");
             fs::write(&tmp_path, &next).map_err(|e| e.to_string())?;
             fs::rename(&tmp_path, &vdf_path).map_err(|e| e.to_string())?;
+        }
+        if let Some(bytes) = &cover_bytes {
+            let grid_dir = config_dir.join("grid");
+            if fs::create_dir_all(&grid_dir).is_ok() {
+                let grid_path = grid_dir.join(format!("{appid}p.png"));
+                let grid_tmp = grid_dir.join(format!("{appid}p.png.tmp"));
+                if fs::write(&grid_tmp, bytes).is_ok() {
+                    let _ = fs::rename(&grid_tmp, &grid_path);
+                }
+            }
         }
         updated.push(vdf_path.to_string_lossy().to_string());
     }

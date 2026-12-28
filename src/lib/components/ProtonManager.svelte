@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { api, formatApiError } from "#lib/api.js";
   import { t } from "#lib/i18n.svelte";
   import { renderMarkdown } from "#lib/markdown.js";
   import { modalLayer, modalZ } from "#lib/modal-stack.svelte";
   import type {
+    ProtonInstallProgress,
     ProtonRelease,
     ProtonReleaseChannel,
     ProtonSourceId,
@@ -33,6 +35,18 @@
   let busyVersion = $state<string | null>(null);
   let statusMessage = $state("");
   let changelogRelease = $state<ProtonRelease | null>(null);
+  let installProgress = $state<ProtonInstallProgress | null>(null);
+  let unlistenProgress: UnlistenFn | null = null;
+
+  const SOURCE_SUBDIRS: Record<ProtonSourceId, string> = {
+    "proton-ge": "proton/ge",
+    "dw-proton": "proton/dwproton",
+    "proton-cachyos": "proton/cachyos",
+    "proton-cachyos-v3": "proton/cachyos-v3",
+    "proton-wineland": "proton/wineland",
+    "proton-wineland-v3": "proton/wineland-v3",
+    "proton-wineland-wow64": "proton/wineland-wow64",
+  };
 
   const selectedSource = $derived(
     sources.find((source) => source.id === selectedSourceId) ?? null
@@ -42,12 +56,34 @@
     changelogRelease?.body ? renderMarkdown(changelogRelease.body) : ""
   );
 
+  const progressPercent = $derived.by(() => {
+    if (!installProgress || !installProgress.total_bytes || installProgress.total_bytes <= 0) {
+      return null;
+    }
+    return Math.min(
+      100,
+      Math.round((installProgress.downloaded_bytes / installProgress.total_bytes) * 100)
+    );
+  });
+
+  function formatMiB(bytes: number): string {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+
   function isInstalled(release: ProtonRelease): boolean {
-    const marker = `/${release.version}/proton`;
+    const subdir = SOURCE_SUBDIRS[release.source];
+    const marker = `/${subdir}/${release.version}/proton`;
     return runners.some((runner) => runner.path.endsWith(marker));
   }
 
   onMount(() => {
+    void listen<ProtonInstallProgress>("proton:download-progress", (event) => {
+      installProgress = event.payload;
+    })
+      .then((unlisten) => {
+        unlistenProgress = unlisten;
+      })
+      .catch(() => {});
     void api
       .listProtonSources()
       .then((list) => {
@@ -59,6 +95,11 @@
       .catch((error) => {
         statusMessage = formatApiError(error);
       });
+  });
+
+  onDestroy(() => {
+    unlistenProgress?.();
+    unlistenProgress = null;
   });
 
   async function loadReleases() {
@@ -80,6 +121,12 @@
 
   async function installRelease(release: ProtonRelease) {
     busyVersion = release.version;
+    installProgress = {
+      version: release.version,
+      phase: "downloading",
+      downloaded_bytes: 0,
+      total_bytes: null,
+    };
     statusMessage = t("proton_installing", { version: release.version });
     try {
       await api.installProtonRelease(release);
@@ -89,6 +136,15 @@
       statusMessage = formatApiError(error);
     } finally {
       busyVersion = null;
+      installProgress = null;
+    }
+  }
+
+  async function cancelInstall() {
+    try {
+      await api.cancelProtonInstall();
+    } catch (error) {
+      statusMessage = formatApiError(error);
     }
   }
 
@@ -161,6 +217,43 @@
           {loading ? t("loading") : t("proton_fetch_releases")}
         </Button>
       </div>
+
+      {#if installProgress}
+        <div class="proton-progress-box">
+          <div class="proton-progress-header">
+            <span class="proton-progress-label">
+              {#if installProgress.phase === "verifying"}
+                {t("proton_phase_verifying", { version: installProgress.version })}
+              {:else if installProgress.phase === "extracting"}
+                {t("proton_phase_extracting", { version: installProgress.version })}
+              {:else}
+                {t("proton_phase_downloading", { version: installProgress.version })}
+              {/if}
+            </span>
+            {#if installProgress.phase === "downloading"}
+              <span class="proton-progress-bytes">
+                {formatMiB(installProgress.downloaded_bytes)}{#if installProgress.total_bytes}
+                  / {formatMiB(installProgress.total_bytes)}
+                {/if}{#if progressPercent !== null} ({progressPercent}%){/if}
+              </span>
+              <Button variant="danger" size="sm" onclick={() => void cancelInstall()}>
+                {t("proton_cancel")}
+              </Button>
+            {/if}
+          </div>
+          <div class="proton-progress-track">
+            <div
+              class="proton-progress-fill"
+              class:indeterminate={installProgress.phase !== "downloading" || progressPercent === null}
+              style={
+                installProgress.phase === "downloading" && progressPercent !== null
+                  ? `width: ${progressPercent}%`
+                  : undefined
+              }
+            ></div>
+          </div>
+        </div>
+      {/if}
 
       {#if statusMessage}
         <div class="verb-status-line">{statusMessage}</div>
@@ -426,5 +519,65 @@
     border: none;
     border-top: 1px solid var(--dmm-gray-border);
     margin: 12px 0;
+  }
+
+  .proton-progress-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--dmm-gray-border);
+    border-radius: 6px;
+    background: var(--dmm-surface);
+  }
+
+  .proton-progress-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .proton-progress-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dmm-text-main);
+    font-weight: 600;
+  }
+
+  .proton-progress-bytes {
+    font-size: 11px;
+    color: var(--dmm-text-muted);
+    white-space: nowrap;
+  }
+
+  .proton-progress-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--dmm-surface-muted);
+    overflow: hidden;
+  }
+
+  .proton-progress-fill {
+    height: 100%;
+    background: var(--dmm-blue);
+    transition: width 120ms linear;
+  }
+
+  .proton-progress-fill.indeterminate {
+    width: 35%;
+    animation: proton-indeterminate 1.2s ease-in-out infinite;
+  }
+
+  @keyframes proton-indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
   }
 </style>

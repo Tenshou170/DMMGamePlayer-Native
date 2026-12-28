@@ -1071,14 +1071,32 @@ async fn list_proton_releases(
     proton_catalog::list_releases(source, channel.unwrap_or_default()).await
 }
 
-/// Download and extract an online Proton release into `<data>/runners/`.
+/// Download and extract an online Proton release into `<data>/runners/`, streaming progress
+/// events (`proton:download-progress`) and honouring cancellation.
+static PROTON_INSTALL_CANCEL: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
 async fn install_proton_release(
+    app: AppHandle,
     release: proton_catalog::ProtonRelease,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let path = proton_catalog::install_release(&release, &state.paths.runners_root()).await?;
+    PROTON_INSTALL_CANCEL.store(false, Ordering::Relaxed);
+    let path = proton_catalog::install_release_with_progress(
+        &release,
+        &state.paths.runners_root(),
+        &PROTON_INSTALL_CANCEL,
+        |progress| {
+            let _ = app.emit("proton:download-progress", progress);
+        },
+    )
+    .await?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn cancel_proton_install() {
+    PROTON_INSTALL_CANCEL.store(true, Ordering::Relaxed);
 }
 
 /// Remove a locally managed Proton release from `<data>/runners/`.
@@ -1572,10 +1590,13 @@ pub fn run() {
             list_proton_sources,
             list_proton_releases,
             install_proton_release,
+            cancel_proton_install,
             remove_proton_release,
             runner_commands::list_savedata_backups,
             runner_commands::restore_prefix_savedata,
             runner_commands::run_file_in_prefix,
+            runner_commands::pick_prefix_file,
+            runner_commands::stop_game,
             runner_commands::export_steam_shortcut,
             set_portal_labels,
             config_commands::take_config_warnings,

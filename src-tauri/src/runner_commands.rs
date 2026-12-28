@@ -772,11 +772,31 @@ pub(super) async fn run_file_in_prefix(
 }
 
 #[tauri::command]
+pub(super) fn stop_game(product_id: String) -> Result<usize, String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::runner::stop_game_by_id(&product_id)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = product_id;
+        Ok(0)
+    }
+}
+
+#[tauri::command]
+pub(super) async fn pick_prefix_file(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let accept = state.portal_labels.lock().await.accept.clone();
+    Ok(portal::pick_prefix_file("Select executable or registry file", &accept).await)
+}
+
+#[tauri::command]
 pub(super) fn export_steam_shortcut(
     product_id: String,
     title: String,
+    cover_url: Option<String>,
 ) -> Result<Vec<String>, String> {
-    crate::steam_shortcut::export_game_shortcut(&product_id, &title)
+    crate::steam_shortcut::export_game_shortcut(&product_id, &title, cover_url.as_deref())
 }
 
 #[tauri::command]

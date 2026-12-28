@@ -431,14 +431,17 @@ export const api = {
   ) => invoke<import("./types").ProtonRelease[]>("list_proton_releases", { source, channel }),
   installProtonRelease: (release: import("./types").ProtonRelease) =>
     invoke<string>("install_proton_release", { release }),
+  cancelProtonInstall: () => invoke<void>("cancel_proton_install"),
   removeProtonRelease: (source: import("./types").ProtonSourceId, version: string) =>
     invoke<void>("remove_proton_release", { source, version }),
   listSavedataBackups: (productId: string) =>
     invoke<import("./types").SavedataBackupInfo[]>("list_savedata_backups", { productId }),
   restorePrefixSavedata: (productId: string, filename: string) =>
     invoke<void>("restore_prefix_savedata", { productId, filename }),
+  pickPrefixFile: () => invoke<string | null>("pick_prefix_file"),
   runFileInPrefix: (productId: string, filePath: string) =>
     invoke<number>("run_file_in_prefix", { productId, filePath }),
-  exportSteamShortcut: (productId: string, title: string) =>
-    invoke<string[]>("export_steam_shortcut", { productId, title }),
+  stopGame: (productId: string) => invoke<number>("stop_game", { productId }),
+  exportSteamShortcut: (productId: string, title: string, coverUrl?: string | null) =>
+    invoke<string[]>("export_steam_shortcut", { productId, title, coverUrl: coverUrl ?? null }),
 };

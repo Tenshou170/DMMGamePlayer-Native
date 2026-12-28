@@ -131,6 +131,78 @@ pub async fn pick_directory(
     }
 }
 
+fn prefix_exec_filter() -> FileFilter {
+    FileFilter::new("Windows executables & registry files")
+        .glob("*.exe")
+        .glob("*.bat")
+        .glob("*.cmd")
+        .glob("*.msi")
+        .glob("*.reg")
+}
+
+async fn portal_pick_prefix_file(
+    title: &str,
+    accept_label: &str,
+) -> Result<Option<String>, ashpd::Error> {
+    let request = SelectedFiles::open_file()
+        .title(title)
+        .accept_label(accept_label)
+        .modal(true)
+        .filter(prefix_exec_filter());
+    let files = match request.send().await?.response() {
+        Ok(files) => files,
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(files
+        .uris()
+        .first()
+        .and_then(|uri| uri_to_path(uri.as_str()))
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+fn pick_prefix_file_cli(title: &str) -> Option<String> {
+    let output = Command::new("zenity")
+        .arg("--file-selection")
+        .arg(format!("--title={title}"))
+        .arg("--file-filter=Executables | *.exe *.bat *.cmd *.msi *.reg")
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    let output = Command::new("kdialog")
+        .arg("--getopenfilename")
+        .arg(".")
+        .arg("Windows files (*.exe *.bat *.cmd *.msi *.reg)")
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !chosen.is_empty() {
+            return Some(chosen);
+        }
+    }
+    None
+}
+
+/// Pick an executable/installer/registry file to run inside a game's Proton prefix.
+pub async fn pick_prefix_file(title: &str, accept_label: &str) -> Option<String> {
+    match portal_pick_prefix_file(title, accept_label).await {
+        Ok(picked) => picked,
+        Err(_) => tokio::task::spawn_blocking({
+            let title = title.to_string();
+            move || pick_prefix_file_cli(&title)
+        })
+        .await
+        .ok()
+        .flatten(),
+    }
+}
+
 fn json_filter() -> FileFilter {
     FileFilter::new("JSON")
         .mimetype("application/json")
